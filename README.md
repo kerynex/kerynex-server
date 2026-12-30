@@ -96,6 +96,16 @@ curl -fsS http://localhost:8444/healthz
 | [`internal/domain/`](internal/domain/) | 按业务领域组织的实现 |
 | [`proto/interservice/`](proto/interservice/) | 服务间协议定义 |
 
+## 版本发布
+
+维护者推送新的稳定标签 `vMAJOR.MINOR.PATCH` 后，[工作流](.github/workflows/verify.yml)会在检查通过后创建 [GitHub Release](https://github.com/kerynex/kerynex-server/releases)。服务端通过两种存储后端和两种编码的八组集成测试后，发布 Linux x86_64 压缩包，包含六个程序、许可证和依赖声明。数据库、配置与运行环境按[单机部署指南](deploy/single/README.md)另行准备。
+
+下载后可对照 `SHA256SUMS` 检查文件，或用下面的命令验证构建来源。
+
+```sh
+gh attestation verify ./FILE --repo kerynex/kerynex-server
+```
+
 ## 参与项目
 
 [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全报告](SECURITY.md)

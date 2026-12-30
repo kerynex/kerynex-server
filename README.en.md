@@ -96,6 +96,16 @@ PostgreSQL stores delivery budgets. Short-lived verification sessions use Redis.
 | [`internal/domain/`](internal/domain/) | Domain implementations |
 | [`proto/interservice/`](proto/interservice/) | Interservice protocols |
 
+## Releases
+
+Push a new stable `vMAJOR.MINOR.PATCH` tag to publish a [GitHub Release](https://github.com/kerynex/kerynex-server/releases) after the [workflow](.github/workflows/verify.yml) passes. The Linux x86_64 archive contains six executables, the license and dependency notices. All eight integration jobs must pass. Provision databases, configuration and runtime dependencies separately using the [deployment guide](deploy/single/README.md).
+
+Check the downloaded file against `SHA256SUMS` or verify its build provenance with the GitHub CLI.
+
+```sh
+gh attestation verify ./FILE --repo kerynex/kerynex-server
+```
+
 ## Community
 
 Project policies and issue forms are in Simplified Chinese.
