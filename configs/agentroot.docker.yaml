@@ -1,0 +1,25 @@
+# Mount private settings in the adjacent .local.yaml overlay.
+listen:
+  host: "0.0.0.0"
+  port: 9100
+
+platform:
+  addr: "server:9090"
+
+api:
+  addr: "http://server:8080"
+
+gateway_ws_url: "ws://gateway:8444/ws"
+
+llm:
+  providers:
+    default:
+      provider: openai
+      api_key: ""
+  models:
+    default:
+      provider: default
+      model: "gpt-4o-mini"
+
+log:
+  level: "info"

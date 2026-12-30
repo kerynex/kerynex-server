@@ -1,0 +1,28 @@
+# Mount private settings in the adjacent .local.yaml overlay.
+listen:
+  host: "0.0.0.0"
+  port: 8444
+
+redis:
+  addrs:
+    - "redis:6379"
+  password: ""
+  db: 0
+
+postgres:
+  host: "postgres"
+  port: 5432
+  user: "kerynex"
+  password: ""
+  dbname: "kerynex"
+  sslmode: "disable"
+  max_conns: 5
+
+nats:
+  url: "nats://nats:4222"
+
+heartbeat_interval: "30s"
+auth_timeout: "30s"
+
+log:
+  level: "info"

@@ -1,0 +1,102 @@
+# Mount private settings in the adjacent .local.yaml overlay.
+listen:
+  host: "0.0.0.0"
+  port: 8080
+
+postgres:
+  host: "postgres"
+  port: 5432
+  user: "kerynex"
+  password: ""
+  dbname: "kerynex"
+  sslmode: "disable"
+  max_conns: 20
+
+# Use the same selection in server and sync. PostgreSQL-only deployments can omit scylla.
+storage:
+  message: scylla
+  update: scylla
+
+scylla:
+  hosts:
+    - "scylladb"
+  keyspace: "kerynex"
+  port: 9042
+  connect_timeout: "5s"
+  timeout: "10s"
+  write_timeout: "10s"
+  num_conns: 4
+  reconnect_interval: "30s"
+  reconnection_max_retries: 3
+  reconnection_interval: "5s"
+  retry_num_retries: 2
+  tcp_keep_alive: "30s"
+  disable_node_events: true
+  disable_topology_events: true
+
+redis:
+  addrs:
+    - "redis:6379"
+  password: ""
+  db: 0
+
+nats:
+  url: "nats://nats:4222"
+
+minio:
+  endpoint: "minio:9000"
+  access_key: ""
+  secret_key: ""
+  bucket: "kerynex"
+  region: ""
+  use_ssl: false
+  ensure_bucket: true
+
+media:
+  # Direct PUT for all providers. Use an HTTPS storage endpoint for clients.
+  provider: minio
+  # Set false to skip storage and unregister the media RPCs.
+  enabled: true
+  public_base_url: "http://localhost:9000/kerynex"
+  private_url_mode: "s3_presigned"
+  s3:
+    # Local HTTP is for isolated API tests. For apps set a public TLS host
+    # and presign_use_ssl: true, even if the internal connection uses HTTP.
+    presign_endpoint: "localhost:9000"
+    force_path_style: true
+
+grpc:
+  listen:
+    host: "0.0.0.0"
+    port: 9090
+  tls:
+    cert_pem: ""
+    key_pem: ""
+    ca_pem: ""
+
+auth:
+  access_token_ttl: "2h"
+  refresh_token_ttl: "720h"
+  bcrypt_cost: 12
+  dev_fixed_code: ""
+
+verify:
+  sms:
+    provider: "log"
+  email:
+    provider: "log"
+
+rate_limit:
+  disabled: false
+
+client:
+  gateway_ws_url: "ws://localhost:18444/ws"
+  login:
+    email_enabled: true
+    phone_enabled: true
+
+log:
+  level: "info"
+
+webhook:
+  skip_url_validation: false

@@ -1,0 +1,108 @@
+# STORAGE MAPS
+# Include once in the http context. No default virtual host is replaced.
+limit_conn_zone $server_name zone=kerynex_ws:1m;
+limit_req_zone $binary_remote_addr zone=kerynex_login:1m rate=10r/m;
+# Keep login and email dispatch limits intact when a shared IP completes several challenges.
+limit_req_zone $binary_remote_addr zone=kerynex_verify:128k rate=10r/m;
+limit_req_zone $binary_remote_addr zone=kerynex_confirm:128k rate=10r/m;
+limit_req_zone $server_name zone=kerynex_send:1m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=kerynex_pages:1m rate=8r/s;
+
+server {
+    listen 80;
+    server_name @SITE@;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/lib/kerynex-acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / { return 308 https://@SITE@$request_uri; }
+}
+server {
+    listen 443 ssl;
+    server_name @SITE@;
+    ssl_certificate /etc/kerynex-tls/@SITE@/fullchain.pem;
+    ssl_certificate_key /etc/kerynex-tls/@SITE@/privkey.pem;
+    client_max_body_size 256k;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+
+    location = /ws {
+        limit_conn kerynex_ws 20;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 90s;
+        proxy_pass http://127.0.0.1:8444;
+    }
+    location = /api.v1.AuthService/LoginPassword {
+        limit_req zone=kerynex_login burst=4 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location = /api.v1.MessageService/SendMessage {
+        limit_req zone=kerynex_send burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+    }
+    # BEGIN SMTP
+    location ~ ^/api\.v1\.AuthService/(RequestVerifyCode|ResetPasswordRequest)$ {
+        limit_req zone=kerynex_login burst=4 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.AuthService/(VerifyCode|ResetPasswordVerify)$ {
+        limit_req zone=kerynex_verify burst=4 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location = /api.v1.AuthService/ResetPasswordConfirm {
+        limit_req zone=kerynex_confirm burst=4 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+    }
+    # END SMTP
+    # STORAGE LOCATIONS
+    # BEGIN MEDIA
+    location ~ ^/api\.v1\.MediaService/(PrepareUpload|CompleteUpload|GetDownloadURL)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    # END MEDIA
+    location = /api.v1.AuthService/GetClientConfig {
+        add_header Kerynex-Disabled-Features "@DISABLED@" always;
+        add_header Access-Control-Expose-Headers "Kerynex-Disabled-Features" always;
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.AgentService/(ListFeaturedAgents|GetAgentInfo|GetMiniAppLaunchData|CreateAgent|ListMyAgents|GetMyAgent|SetAgentConfig|DeleteMyAgent|RegenerateAgentToken|RegenerateAgentSecretKey|SetAgentMiniApp|UpdateAgentSelfConfig)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.AuthService/(RefreshToken|Logout|LogoutAll|SetupPassword|ChangePassword)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.ContactService/(SendFriendRequest|ListPendingRequests|AcceptFriendRequest|RejectFriendRequest|AddContact|ListContacts|DeleteContact|UpdateContactAlias|SearchUsers|BlockUser|UnblockUser|ListBlocked)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.ConversationService/(GetConversation|ListConversations|UpdateConversationAction|MarkAsRead)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.GroupService/(CreateGroup|DissolveGroup|UpdateGroupName|UpdateGroupAvatar|UpdateGroupDescription|InviteMembers|RemoveMember|LeaveGroup|GetGroupInfo|ListGroups)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.MessageService/(SetMessageReaction|RemoveMessageReaction|ListMessageReactors|EditMessage|DeleteMessages|DeleteHistory|RecallMessage|GetMessage|GetMessageHistory|SubmitCardAction|PushStreamDelta|EndStream|ErrorStream|AnswerCardAction)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.SyncService/(GetDifference|GetCurrentState)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ~ ^/api\.v1\.UserService/(GetProfile|UpdateProfile|ListDevices|RemoveDevice|SetUsername|ResolveUsername|BatchGetUserInfo)$ {
+        proxy_pass http://127.0.0.1:8080;
+    }
+    # Keep unlisted Connect methods out of the website fallback.
+    location /api.v1. { return 404; }
+    location / {
+        limit_req zone=kerynex_pages burst=40 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+    }
+}

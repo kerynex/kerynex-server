@@ -1,0 +1,18 @@
+FROM golang:1.26.2-alpine
+
+WORKDIR /src
+
+RUN apk add --no-cache git ca-certificates
+
+WORKDIR /src/kerynex-server
+COPY kerynex-proto /src/kerynex-proto
+COPY kerynex-x /src/kerynex-x
+COPY kerynex-server/go.mod kerynex-server/go.sum ./
+RUN go work init . && \
+    go work edit -replace=github.com/kerynex/kerynex-proto=../kerynex-proto && \
+    go work edit -replace=github.com/kerynex/kerynex-x=../kerynex-x && \
+    go mod download
+COPY kerynex-server/ .
+
+
+ENTRYPOINT ["go", "test", "-tags", "e2e", "-count=1", "-timeout", "300s", "-v", "./e2etest/..."]

@@ -1,0 +1,26 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/kerynex/kerynex-server/pkg/proto
+      path: interservice
+    - file_option: go_package_prefix
+      value: github.com/kerynex/kerynex-server/pkg/proto
+      path: admin
+  disable:
+    - file_option: go_package
+      module: buf.build/bufbuild/protovalidate
+
+# Go message types — interservice and admin only.
+inputs:
+  - directory: .
+    paths:
+      - interservice
+      - admin
+
+plugins:
+  - local: protoc-gen-go
+    out: ../pkg/proto
+    opt:
+      - paths=source_relative

@@ -1,0 +1,157 @@
+syntax = "proto3";
+package interservice.nats.v1;
+
+import "shared/v1/agent.proto";
+import "shared/v1/group.proto";
+import "shared/v1/message.proto";
+import "shared/v1/updates.proto";
+import "shared/v1/user.proto";
+
+option go_package = "github.com/kerynex/kerynex-server/pkg/proto/interservice/nats/v1;natsv1";
+
+// ── NATS JetStream internal message definitions.
+//
+// All types are internal to the backend (Server, Sync, Gateway, Worker)
+// and are NOT exposed to clients or agents.
+//
+// Stream → Message type → Subject:
+//   MESSAGES      → MessageEvent      → msg.{conversation_id}
+//   UPDATES       → UpdateEvent       → update.{user_id}
+//   ONLINE_PUSH   → OnlinePushEvent   → push.online.{user_id}.{device_id}
+//                                        (agents use device_id = "default")
+//   AGENT_PUSH    → AgentPushEvent    → push.agent.{agent_user_id}
+//   OFFLINE_PUSH  → OfflinePushEvent  → push.offline.{user_id}.{device_id}
+
+// ── MESSAGES stream ──
+
+// MessageEvent is published to msg.{conversation_id} for all message
+// operations (new, edit, recall). Sync consumes this event to persist
+// the message content, generate SnUpdates for each member, and publish
+// them to the UPDATES stream.
+message MessageEvent {
+  // Conversation ID.
+  int64 conversation_id = 1;
+  // Full message envelope. Contains the current state of the message:
+  // new content for delivery, updated content for edits, or
+  // RecalledContent for recalls.
+  shared.v1.MessageEnvelope envelope = 2;
+}
+
+// ── UPDATES stream ──
+
+// UpdateEvent is published to update.{user_id} by Server (for
+// non-message SnUpdates like contact events, conversation actions) or
+// by Sync (after processing a MessageEvent for each member). Sync
+// consumes this event to assign sn, persist to the user's update box,
+// and route to online/offline/agent push channels.
+message UpdateEvent {
+  // Target user ID.
+  int32 user_id = 1;
+  // The SnUpdate payload (sn is not set here; Sync assigns it at
+  // write time).
+  shared.v1.SnUpdate update = 2;
+}
+
+// ── ONLINE_PUSH stream ──
+
+// OnlinePushEvent is published to push.online.{user_id}.{device_id} by Sync
+// (for SnUpdate pushes) or Server (for stream DELTA and kick events).
+// Gateway consumes and forwards to the WebSocket connection.
+//
+// When payload is sn_update and Gateway fails to deliver (connection
+// already closed), Gateway uses the device fields to construct an
+// OfflinePushEvent as fallback (only if push_token is available).
+message OnlinePushEvent {
+  // Target device ID.
+  string device_id = 1;
+  // Target user ID.
+  int32 user_id = 2;
+  // Push token info for offline fallback.
+  shared.v1.PushTokenInfo push_token = 3;
+  // Related user info for client-side rendering (populated by Sync).
+  repeated shared.v1.UserInfo related_users = 7;
+  // Related group info for client-side rendering (populated by Sync).
+  repeated shared.v1.GroupInfo related_groups = 8;
+  // Preserve notification policy if Gateway falls back to offline delivery.
+  bool notification_suppressed = 9;
+
+  // KickPayload is a kick signal.
+  message KickPayload {
+    // Required for users. Agent replacements have no user session.
+    string session_id = 1;
+  }
+
+  // Payload. Exactly one field is set.
+  oneof payload {
+    // Sequenced update push.
+    shared.v1.SnUpdate sn_update = 4;
+    // Non-sequenced update push.
+    shared.v1.NonSnUpdate non_sn_update = 5;
+    // Kick signal.
+    KickPayload kick = 6;
+  }
+}
+
+// ── AGENT_PUSH stream ──
+
+// AgentPushEvent is published to push.agent.{agent_user_id} by Sync
+// (for SnUpdate/NonSnUpdate events targeting agents in Webhook mode)
+// or Server (for CardAction NonSnUpdate). Worker consumes and executes
+// Webhook HTTP POST, serializing the update as protojson (api.v1.Update).
+//
+// WebSocket agents receive OnlinePushEvent on push.online.{agent_user_id}.default.
+message AgentPushEvent {
+  // Target agent user ID.
+  int32 agent_user_id = 1;
+  // Webhook URL to POST to.
+  string webhook_url = 2;
+  // HMAC signing secret key (used for Webhook signature and Mini App initData).
+  string secret_key = 3;
+  // Delivery mode at publish time, for consumer-side consistency check.
+  shared.v1.AgentDeliveryMode delivery_mode = 4;
+
+  // AgentKickPayload is a kick signal for single-connection enforcement.
+  message AgentKickPayload {}
+  // When set, this is a kick signal instead of an event push.
+  AgentKickPayload kick = 5;
+
+  // Update payload. Exactly one field is set (when kick is not set).
+  oneof update {
+    // Sequenced update (message, contact event, group event, etc.).
+    shared.v1.SnUpdate sn_update = 6;
+    // Non-sequenced update (CardActionPayload, stream delta).
+    shared.v1.NonSnUpdate non_sn_update = 7;
+  }
+  // Related user info for client-side rendering.
+  repeated shared.v1.UserInfo related_users = 8;
+  // Related group info for client-side rendering.
+  repeated shared.v1.GroupInfo related_groups = 9;
+}
+
+// ── OFFLINE_PUSH stream ──
+
+// OfflinePushEvent is published to push.offline.{user_id}.{device_id} by Sync
+// (for an offline device) or Gateway (push failure fallback).
+// Worker consumes and sends Android FCM data messages. Other push
+// platforms can consume the same event when implemented.
+//
+// Worker determines the client-rendered notification data from the
+// SnUpdate payload and related entities.
+message OfflinePushEvent {
+  // Target device ID.
+  string device_id = 1;
+  // Recipient user ID.
+  int32 recipient_id = 2;
+  // Push token info.
+  shared.v1.PushTokenInfo push_token = 3;
+  // The SnUpdate that triggered this offline push. Worker inspects
+  // the update type to construct appropriate push notification content.
+  shared.v1.SnUpdate update = 4;
+  // Related user info used to build localized client notification data.
+  repeated shared.v1.UserInfo related_users = 5;
+  // Related group info used to resolve group notification titles.
+  repeated shared.v1.GroupInfo related_groups = 6;
+  // When true, deliver a data-only sync signal without a user-visible alert.
+  // Used for muted conversations, self-authored messages, and state-only updates.
+  bool notification_suppressed = 7;
+}

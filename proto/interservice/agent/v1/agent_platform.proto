@@ -1,0 +1,218 @@
+syntax = "proto3";
+package interservice.agent.v1;
+
+import "shared/v1/agent.proto";
+import "shared/v1/options.proto";
+
+option go_package = "github.com/kerynex/kerynex-server/pkg/proto/interservice/agent/v1;agentplatformv1";
+
+// AgentPlatformService is an interservice gRPC service exposed by the IM
+// main server. Only authorized internal services (e.g. AgentRoot) may call
+// these RPCs via mTLS authentication.
+// Each request carries acting_user_id to indicate on whose behalf the
+// operation is performed.
+service AgentPlatformService {
+  // CreateAgent creates a new agent on behalf of a user.
+  rpc CreateAgent(CreateAgentRequest) returns (CreateAgentResponse);
+  // ListMyAgents lists all agents owned by a user.
+  rpc ListMyAgents(ListMyAgentsRequest) returns (ListMyAgentsResponse);
+  // GetAgentForAgent returns agent profile.
+  rpc GetAgentForAgent(GetAgentForAgentRequest) returns (GetAgentForAgentResponse);
+  // UpdateProfileForAgent updates agent user profile fields (name, avatar, signature).
+  rpc UpdateProfileForAgent(UpdateProfileForAgentRequest) returns (UpdateProfileForAgentResponse);
+  // SetAgentConfigForAgent updates agent configuration (visibility, ip_whitelist, commands, delivery, webhook).
+  rpc SetAgentConfigForAgent(SetAgentConfigForAgentRequest) returns (SetAgentConfigForAgentResponse);
+  // DeleteAgentForAgent permanently deletes an agent.
+  rpc DeleteAgentForAgent(DeleteAgentForAgentRequest) returns (DeleteAgentForAgentResponse);
+  // RegenerateToken regenerates the API token for an agent.
+  rpc RegenerateToken(RegenerateTokenRequest) returns (RegenerateTokenResponse);
+  // RegenerateSecretKeyForAgent regenerates the HMAC secret key for an agent.
+  rpc RegenerateSecretKeyForAgent(RegenerateSecretKeyForAgentRequest) returns (RegenerateSecretKeyForAgentResponse);
+  // SetMiniAppForAgent configures the Mini App for an agent.
+  rpc SetMiniAppForAgent(SetMiniAppForAgentRequest) returns (SetMiniAppForAgentResponse);
+  // InitAgentRoot initializes the system AgentRoot account.
+  //
+  // If the account does not exist, creates it with system agent properties.
+  // If the account already exists, regenerates the token.
+  // Returns the raw token for secure output by the admin CLI.
+  rpc InitAgentRoot(InitAgentRootRequest) returns (InitAgentRootResponse);
+}
+
+// ── CreateAgent ──
+
+// CreateAgentRequest creates a new agent.
+message CreateAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Agent unique username.
+  string username = 2;
+  // Agent display name.
+  string name = 3;
+  // Agent signature / description.
+  string signature = 4;
+}
+
+// CreateAgentResponse contains the created agent credentials and profile.
+message CreateAgentResponse {
+  // Full agent profile.
+  shared.v1.AgentProfile profile = 1;
+  // Generated API token (plaintext, returned only once).
+  string token = 2 [(shared.v1.sensitive) = true];
+  // Generated HMAC secret key (plaintext, returned only once).
+  string secret_key = 3 [(shared.v1.sensitive) = true];
+}
+
+// ── ListMyAgents ──
+
+// ListMyAgentsRequest lists agents owned by a user.
+message ListMyAgentsRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+}
+
+// ListMyAgentsResponse contains the agent list.
+message ListMyAgentsResponse {
+  // Agent profiles (developer-visible details).
+  repeated shared.v1.AgentProfile agents = 1;
+}
+
+// ── GetAgentForAgent ──
+
+// GetAgentForAgentRequest returns agent details.
+message GetAgentForAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+}
+
+// GetAgentForAgentResponse contains the agent profile.
+message GetAgentForAgentResponse {
+  // Agent profile (includes user info).
+  shared.v1.AgentProfile profile = 1;
+}
+
+// ── UpdateProfileForAgent ──
+
+// UpdateProfileForAgentRequest updates agent user profile fields.
+message UpdateProfileForAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+  // New display name.
+  optional string name = 3;
+  // New avatar URL.
+  optional string avatar_url = 4;
+  // New signature / description.
+  optional string signature = 5;
+}
+
+// UpdateProfileForAgentResponse is returned after the profile is updated.
+message UpdateProfileForAgentResponse {}
+
+// ── SetAgentConfigForAgent ──
+
+// SetAgentConfigForAgentRequest updates agent configuration fields.
+message SetAgentConfigForAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+  // Visibility setting.
+  optional shared.v1.AgentVisibility visibility = 3;
+  // IP whitelist (replaces existing).
+  repeated string ip_whitelist = 4;
+  // Slash commands (replaces existing). When set, replaces all commands.
+  optional shared.v1.AgentCommandList commands = 5;
+  // Event delivery mode.
+  optional shared.v1.AgentDeliveryMode delivery_mode = 6;
+  // Webhook URL (required when delivery_mode is WEBHOOK, must be HTTPS).
+  optional string webhook_url = 7;
+}
+
+// SetAgentConfigForAgentResponse is returned after the config is updated.
+message SetAgentConfigForAgentResponse {}
+
+// ── DeleteAgentForAgent ──
+
+// DeleteAgentForAgentRequest permanently deletes an agent.
+message DeleteAgentForAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+}
+
+// DeleteAgentForAgentResponse is returned after the agent is deleted.
+message DeleteAgentForAgentResponse {}
+
+// ── RegenerateToken ──
+
+// RegenerateTokenRequest regenerates an agent API token.
+message RegenerateTokenRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+}
+
+// RegenerateTokenResponse contains the new token.
+message RegenerateTokenResponse {
+  // New API token.
+  string token = 1 [(shared.v1.sensitive) = true];
+}
+
+// ── RegenerateSecretKeyForAgent ──
+
+// RegenerateSecretKeyForAgentRequest regenerates the HMAC secret key for an agent.
+message RegenerateSecretKeyForAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+}
+
+// RegenerateSecretKeyForAgentResponse contains the new secret key.
+message RegenerateSecretKeyForAgentResponse {
+  // New HMAC secret key (plaintext).
+  string secret_key = 1 [(shared.v1.sensitive) = true];
+}
+
+// ── SetMiniAppForAgent ──
+
+// SetMiniAppForAgentRequest configures the Mini App for an agent.
+message SetMiniAppForAgentRequest {
+  // User ID performing the action.
+  int32 acting_user_id = 1;
+  // Target agent username.
+  string agent_username = 2;
+  // Whether to enable Mini App.
+  bool enabled = 3;
+  // Mini App entry URL (must be HTTPS).
+  string url = 4;
+  // Allowed web origins for security validation.
+  repeated string allowed_origins = 5;
+  // Permission bitmask.
+  int32 permissions = 6;
+}
+
+// SetMiniAppForAgentResponse is returned after Mini App config is set.
+message SetMiniAppForAgentResponse {}
+
+// ── InitAgentRoot ──
+
+// InitAgentRootRequest initializes the system AgentRoot account.
+message InitAgentRootRequest {}
+
+// InitAgentRootResponse contains the AgentRoot credentials.
+message InitAgentRootResponse {
+  // Agent user ID of the AgentRoot account.
+  int32 agent_user_id = 1;
+  // Raw API token (kxa_xxx format).
+  string token = 2 [(shared.v1.sensitive) = true];
+  // HMAC secret key for signature verification.
+  string secret_key = 3 [(shared.v1.sensitive) = true];
+  // Whether the account was newly created.
+  bool created = 4;
+}

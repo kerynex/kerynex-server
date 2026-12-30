@@ -1,0 +1,28 @@
+# Mount private settings in the adjacent .local.yaml overlay.
+health:
+  host: "0.0.0.0"
+  port: 8080
+
+postgres:
+  host: "postgres"
+  port: 5432
+  user: "kerynex"
+  password: ""
+  dbname: "kerynex"
+  sslmode: "disable"
+  max_conns: 5
+
+nats:
+  url: "nats://nats:4222"
+
+fcm:
+  enabled: false
+  project_id: ""
+  credentials_json: ""
+  credentials_path: ""
+  package_name: "io.github.kerynex.android"
+  send_timeout: "15s"
+  preview_max_length: 100
+
+log:
+  level: "info"

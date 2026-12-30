@@ -1,0 +1,21 @@
+# 10,000,000 bytes and above. Count actual PUTs, including retries.
+map "$request_method:$content_length" $kx_large {
+    default "";
+    "~^PUT:[0-9]{8,}$" $server_name;
+}
+map "$request_method:$content_length" $kx_missing_length {
+    default 0;
+    "PUT:" 1;
+}
+map "$request_method:$uri" $kx_object_allowed {
+    default 0;
+    ~^PUT:/kerynex-media/staging/ 1;
+    ~^(GET|HEAD):/kerynex-media/(private|public)/ 1;
+}
+map $uri $kx_disposition {
+    default "";
+    ~^/kerynex-media/private/ attachment;
+}
+limit_conn_zone $kx_large zone=kerynex_large:1m;
+limit_conn_zone $server_name zone=kerynex_objects:1m;
+limit_req_zone $binary_remote_addr zone=kerynex_store_rate:1m rate=20r/s;

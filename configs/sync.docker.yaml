@@ -1,0 +1,47 @@
+# Mount private settings in the adjacent .local.yaml overlay.
+health:
+  host: "0.0.0.0"
+  port: 8080
+
+postgres:
+  host: "postgres"
+  port: 5432
+  user: "kerynex"
+  password: ""
+  dbname: "kerynex"
+  sslmode: "disable"
+  max_conns: 10
+
+# Use the same selection in server and sync. PostgreSQL-only deployments can omit scylla.
+storage:
+  message: scylla
+  update: scylla
+
+scylla:
+  hosts:
+    - "scylladb"
+  keyspace: "kerynex"
+  port: 9042
+  connect_timeout: "5s"
+  timeout: "10s"
+  write_timeout: "10s"
+  num_conns: 4
+  reconnect_interval: "30s"
+  reconnection_max_retries: 3
+  reconnection_interval: "5s"
+  retry_num_retries: 2
+  tcp_keep_alive: "30s"
+  disable_node_events: true
+  disable_topology_events: true
+
+redis:
+  addrs:
+    - "redis:6379"
+  password: ""
+  db: 0
+
+nats:
+  url: "nats://nats:4222"
+
+log:
+  level: "info"

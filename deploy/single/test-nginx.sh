@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Test conflicts without reading or modifying the machine's Nginx installation.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+unset KERYNEX_SMTP_YAML KERYNEX_S3_YAML KERYNEX_S3_ENDPOINT KERYNEX_MEDIA_BASE_URL KERYNEX_OSS_YAML
+site=im.example.org
+placeholder=/etc/nginx/conf.d/zz-kerynex-tls.conf
+KERYNEX_RUSTFS=1 ./render.sh "$tmp/conf" "$site"
+check() {
+    awk -v host="$site" -v placeholder="$placeholder" -f ./check-nginx.awk "$tmp/conf/nginx.conf" "$tmp/live"
+}
+reject() {
+    printf '%s\n' "$1" >"$tmp/live"
+    if check 2>"$tmp/reason"; then echo "Missed conflict: $1" >&2; exit 1; fi
+    grep -Fq 'already in use:' "$tmp/reason"
+}
+cat >"$tmp/live" <<'NGINX'
+# server_name im.example.org;
+server { server_name another.example.org; return 200 "ok; server_name im.example.org; #"; }
+server_name notim.example.org im.another.org foo.example.org;
+# limit_req_zone $remote_addr zone=kerynex_verify:128k rate=1r/s;
+limit_req_zone $remote_addr zone=kerynex_verify_replica:128k rate=1r/s;
+NGINX
+check
+reject 'server { listen 443 ssl; server_name "IM.Example.org."; }'
+reject $'server_name other.example.org # comment\n im.example.org;'
+for name in im.example.org .im.example.org .example.org '*.example.org' 'im.example.*'; do
+    reject "server_name '$name';"
+done
+printf '# configuration file %s:\nserver_name %s;\n' "$placeholder" "$site" >"$tmp/live"
+check
+reject "$(cat "$tmp/live")
+# configuration file /etc/nginx/conf.d/another.conf:
+server_name $site;"
+zones=$(grep -Eo 'zone=kerynex_[a-z_]+:' "$tmp/conf/nginx.conf" | cut -d= -f2 | tr -d : | sort -u)
+for required in kerynex_verify kerynex_confirm kerynex_large; do grep -Fxq "$required" <<<"$zones"; done
+for zone in $zones; do
+    reject "limit_req_zone \$remote_addr zone=$zone:128k rate=1r/s;"
+done
+reject 'proxy_cache_path /tmp/cache keys_zone=kerynex_send:32m;'
+reject 'upstream another { zone kerynex_login 64k; }'
+printf '%s\n' 'limit_conn_zone $host zone=kerynex_large:128k;' >"$tmp/live"
+if awk -f ./check-nginx.awk ./rustfs.maps.in "$tmp/live" 2>"$tmp/reason"; then exit 1; fi
+grep -Fq 'already in use: kerynex_large' "$tmp/reason"
+echo "PASS Nginx server names, TLS placeholder, storage upgrade and $(wc -w <<<"$zones" | tr -d ' ') rendered zones"

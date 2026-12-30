@@ -1,0 +1,30 @@
+# Only forward canonical object URLs. Never log the signed query string.
+location ~ "^/kerynex-media/(staging|private|public)/[0-9a-f-]{36}$" {
+    access_log off;
+    error_log /dev/null crit;
+    if ($request_uri !~ "^/kerynex-media/(staging|private|public)/[0-9a-f-]{36}(\?|$)") { return 400; }
+    if ($kx_object_allowed = 0) { return 403; }
+    if ($kx_missing_length) { return 411; }
+    client_max_body_size 100m;
+    client_body_timeout 30s;
+    limit_conn kerynex_large 2;
+    limit_conn kerynex_objects 12;
+    limit_req zone=kerynex_store_rate burst=24;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_pass_request_headers off;
+    proxy_set_header Host $http_host;
+    proxy_set_header Content-Type $http_content_type;
+    proxy_set_header If-None-Match $http_if_none_match;
+    proxy_set_header Range $http_range;
+    proxy_set_header Connection "";
+    proxy_hide_header Content-Disposition;
+    add_header Content-Disposition $kx_disposition always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control "private, no-store" always;
+    proxy_pass http://127.0.0.1:9000;
+}
+location /kerynex-media/ { access_log off; return 404; }
+location = /kerynex-media { access_log off; return 404; }
