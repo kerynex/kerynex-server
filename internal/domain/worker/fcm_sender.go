@@ -160,7 +160,8 @@ func populateVisibleNotificationData(data map[string]string, event *natsv1.Offli
 				}
 			}
 		}
-		data["message_type"] = strconv.FormatInt(int64(env.Body.Type), 10)
+		// FCM reserves message_type for transport metadata.
+		data["content_type"] = strconv.FormatInt(int64(env.Body.Type), 10)
 		if preview := messagePreview(env.Body, previewMaxLength); preview != "" {
 			data["message"] = preview
 		}

@@ -38,6 +38,8 @@ func TestBuildFCMMessage_TextMessage(t *testing.T) {
 	require.Equal(t, "high", message.Android.Priority)
 	require.Equal(t, "io.github.kerynex.android", message.Android.RestrictedPackageName)
 	require.Equal(t, "message", message.Data["type"])
+	require.Equal(t, "1", message.Data["content_type"])
+	require.NotContains(t, message.Data, "message_type")
 	require.Equal(t, "9", message.Data["sn"])
 	require.Equal(t, "42", message.Data["conversation_id"])
 	require.Equal(t, "Alice", message.Data["sender_name"])
