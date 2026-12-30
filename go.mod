@@ -17,8 +17,8 @@ require (
 	github.com/gocql/gocql v1.7.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.1
-	github.com/kerynex/kerynex-proto v0.1.0
-	github.com/kerynex/kerynex-x v0.1.0
+	github.com/kerynex/kerynex-proto v0.1.1
+	github.com/kerynex/kerynex-x v0.1.1
 	github.com/minio/minio-go/v7 v7.0.100
 	github.com/nats-io/nats.go v1.50.0
 	github.com/nyaruka/phonenumbers v1.7.1
@@ -28,6 +28,7 @@ require (
 	github.com/twilio/twilio-go v1.30.4
 	go.uber.org/zap v1.27.1
 	golang.org/x/crypto v0.52.0
+	golang.org/x/sys v0.45.0
 	google.golang.org/api v0.279.0
 	google.golang.org/grpc v1.81.1
 	google.golang.org/protobuf v1.36.11
@@ -141,7 +142,6 @@ require (
 	golang.org/x/net v0.55.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.45.0 // indirect
 	golang.org/x/text v0.37.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/appengine/v2 v2.0.6 // indirect
