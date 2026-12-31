@@ -11,10 +11,10 @@ import (
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
+	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/kerynex/kerynex-server/internal/config"
 	"github.com/kerynex/kerynex-server/internal/model"
 	natsv1 "github.com/kerynex/kerynex-server/pkg/proto/interservice/nats/v1"
-	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"google.golang.org/api/option"
 )
 
@@ -99,6 +99,9 @@ func buildFCMMessage(event *natsv1.OfflinePushEvent, packageName string, preview
 			data["conversation_id"] = strconv.FormatInt(env.ConversationId, 10)
 			data["message_id"] = strconv.FormatInt(env.MessageId, 10)
 			data["created_at"] = strconv.FormatInt(env.CreatedAt, 10)
+			if rootID := env.GetThreadRootId(); rootID > 0 {
+				data["thread_root_id"] = strconv.FormatInt(rootID, 10)
+			}
 			if env.GetBody().GetType() == sharedv1.MessageType_MESSAGE_TYPE_RECALLED {
 				data["type"] = "remove_message"
 			}
@@ -145,7 +148,7 @@ func populateVisibleNotificationData(data map[string]string, event *natsv1.Offli
 	switch update := event.Update.Update.(type) {
 	case *sharedv1.SnUpdate_MessageEnvelope:
 		env := update.MessageEnvelope
-		if env == nil || env.Body == nil {
+		if env == nil || env.Body == nil || env.Body.Type == sharedv1.MessageType_MESSAGE_TYPE_RECALLED {
 			return false
 		}
 		data["type"] = "message"
