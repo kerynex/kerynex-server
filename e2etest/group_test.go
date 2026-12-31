@@ -518,6 +518,8 @@ func TestGroupFormerMember(t *testing.T) {
 			assert.Equal(t, last, diff.Msg.Sn)
 			_, err = env.Message.GetMessageHistory(ctx, WithAuth(formerToken, &apiv1.GetMessageHistoryRequest{ConversationId: convID, Limit: 20}))
 			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "history")
+			_, err = env.Message.GetThreadHistory(ctx, WithAuth(formerToken, &apiv1.GetThreadHistoryRequest{ConversationId: convID, ThreadRootId: sent.Msg.MessageId}))
+			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "thread history")
 			_, err = env.Conversation.GetConversation(ctx, WithAuth(formerToken, &apiv1.GetConversationRequest{ConversationId: convID}))
 			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "conversation")
 			list, err := env.Conversation.ListConversations(ctx, WithAuth(formerToken, &apiv1.ListConversationsRequest{}))

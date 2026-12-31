@@ -37,10 +37,10 @@ func TestMigrateFreshAndRepeat(t *testing.T) {
 	pool := migrationTestPool(t)
 	version, err := Migrate(context.Background(), pool)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), version)
+	require.Equal(t, int64(2), version)
 	version, err = Migrate(context.Background(), pool)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), version)
+	require.Equal(t, int64(2), version)
 	var exists bool
 	require.NoError(t, pool.QueryRow(context.Background(), "SELECT to_regclass('message_reactions') IS NOT NULL").Scan(&exists))
 	require.True(t, exists)
@@ -115,4 +115,31 @@ func TestSequenceRollbackRequiresDrainedPreview(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.Exec(ctx, string(down))
 	require.NoError(t, err)
+}
+
+func TestThreadMigration(t *testing.T) {
+	pool := migrationTestPool(t)
+	ctx := t.Context()
+	initSQL, err := os.ReadFile("migrations/000001_init.up.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(initSQL))
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `CREATE TABLE schema_migrations(version bigint PRIMARY KEY,dirty boolean NOT NULL);
+    INSERT INTO schema_migrations VALUES(1,false);
+    INSERT INTO messages(conversation_id,message_id,client_message_id,sender_id,msg_type,body,status,reply_to_message_id,metadata,updated_at,edited,created_at)
+    SELECT conv,id,id,42,1,''::bytea,0,parent,'{}',0,false,1 FROM (VALUES(1,101,0),(1,102,101),(1,104,102),(2,102,0),(2,104,102)) AS links(conv,id,parent)`)
+	require.NoError(t, err)
+	v, err := Migrate(ctx, pool)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), v)
+	var roots []int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT array_agg(thread_root_id ORDER BY conversation_id) FROM messages WHERE message_id=104`).Scan(&roots))
+	require.Equal(t, []int64{101, 102}, roots)
+	down, err := os.ReadFile("migrations/000002_threads.down.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(down))
+	require.NoError(t, err)
+	var parent int64
+	require.NoError(t, pool.QueryRow(ctx, "SELECT reply_to_message_id FROM messages WHERE conversation_id=1 AND message_id=104").Scan(&parent))
+	require.Equal(t, int64(102), parent)
 }

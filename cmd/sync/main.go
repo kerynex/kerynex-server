@@ -13,6 +13,7 @@ import (
 	"github.com/kerynex/kerynex-server/internal/config"
 	domainsync "github.com/kerynex/kerynex-server/internal/domain/sync"
 	"github.com/kerynex/kerynex-server/internal/infra"
+	"github.com/kerynex/kerynex-server/internal/storage"
 	"github.com/kerynex/kerynex-server/pkg/version"
 	"github.com/kerynex/kerynex-x/kxconfig"
 	"github.com/kerynex/kerynex-x/kxconfig/awssm"
@@ -26,6 +27,7 @@ func main() {
 		SilenceUsage: true,
 		RunE:         run,
 	}
+	root.Flags().Bool("backfill-threads", false, "Index existing ScyllaDB replies offline and exit")
 	awssm.RegisterFlags(root)
 
 	if err := root.Execute(); err != nil {
@@ -42,6 +44,23 @@ func run(cmd *cobra.Command, _ []string) error {
 	cfg := &config.SyncConfig{}
 	if err := kxconfig.LoadFromFlags(ctx, cmd, cfg, awssm.SourceFromFlags(cmd)); err != nil {
 		return fmt.Errorf("load config: %w", err)
+	}
+
+	if backfill, _ := cmd.Flags().GetBool("backfill-threads"); backfill {
+		if cfg.Storage.Message != config.Scylla {
+			return fmt.Errorf("thread backfill requires ScyllaDB message storage")
+		}
+		session, err := infra.NewScylla(cfg.Scylla)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		n, err := storage.BackfillThreadRoots(ctx, session)
+		if err != nil {
+			return fmt.Errorf("backfill stopped after %d replies: %w", n, err)
+		}
+		kxlog.Info("thread backfill complete", zap.Int64("replies", n))
+		return nil
 	}
 
 	d, err := setup(ctx, cfg)

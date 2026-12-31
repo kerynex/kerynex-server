@@ -92,9 +92,24 @@ docker build -f build/Dockerfile --build-arg SERVICE=server -t kerynex-server:lo
 ```sh
 cqlsh -f db/scylla/init.cql
 cqlsh -k kerynex -f db/scylla/migrations/000001_init.up.cql
+cqlsh -k kerynex -f db/scylla/migrations/000002_threads.up.cql
 ```
 
 [ScyllaDB 初始化文件](../db/scylla/init.cql) 创建键空间，[建表脚本](../db/scylla/migrations/000001_init.up.cql) 创建表和视图。不要在已有数据的集群上直接套用这套空库流程。
+
+### 已有消息库的话题索引
+
+升级前备份数据库，暂停写入并确认消息队列已消费完成，停止旧版服务。不要混用不同版本的写入程序。等待发送回执缓存过期后再恢复流量。
+
+1. 所有组合都执行 PostgreSQL 迁移。第二次迁移会在一个事务中按会话回填根消息，建立索引并检查父子顺序。如有缺失或成环的父消息，迁移失败并回滚。先核对数据完整性再重试。
+2. 使用 ScyllaDB 时按顺序应用尚未执行的 CQL 迁移。已完成初始化的库只执行 `000002_threads.up.cql` 一次。等待各节点的 `messages_by_thread` 视图构建完成。
+3. 仅当消息保存在 ScyllaDB 时，执行下方命令。它只读取消息编号和关系字段，按会话从小到大回填，遇到无效关系时停止。修正数据后可重跑，第二次完整运行应报告新增 0 条。
+
+```sh
+./bin/sync --config configs/sync.docker.yaml --backfill-threads
+```
+
+启动服务前核对嵌套回复的根 ID、分支分页和会话隔离。旧同步事件缺少根 ID 时，客户端通过已有的完整同步流程重取历史。回滚要恢复配套的服务和数据快照，不能只切换二进制。
 
 ## 4. 启动与检查
 

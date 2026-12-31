@@ -35,12 +35,13 @@ func TestSendReservation(t *testing.T) {
 	require.Zero(t, newer.messageID)
 	require.Error(t, repo.finishSend(ctx, first))
 	require.Equal(t, newer.owner, db.Get(ctx, newer.key).Val())
-	newer.messageID, newer.createdAt = 101, 123456789
+	newer.messageID, newer.createdAt, newer.rootID = 101, 123456789, 99
 	require.NoError(t, repo.finishSend(short, newer))
 	retry, err := repo.claimSend(ctx, 42, conv, 1)
 	require.NoError(t, err)
 	require.Equal(t, newer.messageID, retry.messageID)
 	require.Equal(t, newer.createdAt, retry.createdAt)
+	require.Equal(t, newer.rootID, retry.rootID)
 	ttl, err := db.TTL(ctx, newer.key).Result()
 	require.NoError(t, err)
 	require.Positive(t, ttl)

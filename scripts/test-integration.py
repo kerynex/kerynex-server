@@ -24,7 +24,7 @@ IMAGES = {
 }
 PROGRAMS = ("server", "sync", "gateway", "worker", "agentroot")
 DB_TESTS = {
-    "postgres": ["TestMigrateFreshAndRepeat", "TestRejectUntrackedDatabase", "TestRejectIncompleteDatabase", "TestRejectDirtyDatabase", "TestActiveBudgetPreventsRollback", "TestSequenceRollbackRequiresDrainedPreview"],
+    "postgres": ["TestMigrateFreshAndRepeat", "TestThreadMigration", "TestRejectUntrackedDatabase", "TestRejectIncompleteDatabase", "TestRejectDirtyDatabase", "TestActiveBudgetPreventsRollback", "TestSequenceRollbackRequiresDrainedPreview"],
     "gateway": ["TestConnectionLease"],
     "auth": ["TestLoginBoundaries", "TestConcurrentLoginRefreshRemoval", "TestConcurrentCodeReservationAndConsumption", "TestVerificationBudgetWindows", "TestConcurrentBudgetBoundaries", "TestVerificationBudgetFailure"],
     "media": ["TestCapacityLifecycle", "TestMediaBudgets"],
@@ -171,7 +171,7 @@ def run(work, message, update, codec):
             report(result, tests)
         compose("run", "--rm", "--no-deps", "server", "--migrate-postgres")
         result = execute("test", "/app/storage", "-test.v", "-test.timeout=2m", check=False)
-        report(result, ["TestStorageContract", "TestConcurrentWriters"])
+        report(result, ["TestStorageContract", "TestThreadIndex", "TestThreadWidePage", "TestConcurrentWriters"])
         compose("up", "-d", "server", "sync", "worker", "gateway")
         for name, port in (("server", 8080), ("sync", 8080), ("worker", 8080), ("gateway", 8444)):
             wait("test", "wget", "-qO-", f"http://{name}:{port}/healthz")
@@ -185,7 +185,7 @@ def run(work, message, update, codec):
         counts = re.findall(r"^RPC (/api\.v1\.\w+/\w+) (\d+)$", result.stdout, re.M)
         for path, calls in counts:
             print(f"RPC {codec} {path} {calls}")
-        report(result, ["TestAgent_SelfConfiguration", "TestMessageContentPolicy", "TestGroupSenderDedup", "TestGroupFormerMember", "TestConcurrentGroupExit", "TestGroupLeaveDuringStream", "TestMedia_PrivateAccess"], SKIPS)
+        report(result, ["TestThreadHistory", "TestThreadReadPosition", "TestAgent_SelfConfiguration", "TestMessageContentPolicy", "TestGroupSenderDedup", "TestGroupFormerMember", "TestConcurrentGroupExit", "TestGroupLeaveDuringStream", "TestMedia_PrivateAccess"], SKIPS)
         if not counts or any(calls == "0" for _, calls in counts):
             raise RuntimeError("A public RPC has no decoded response")
     finally:

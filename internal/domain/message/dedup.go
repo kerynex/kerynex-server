@@ -16,8 +16,8 @@ import (
 // A sender may retry the same request while another sender independently
 // uses the same client ID. Only a confirmed publish can be replayed.
 type sendClaim struct {
-	key, owner           string
-	messageID, createdAt int64
+	key, owner                   string
+	messageID, createdAt, rootID int64
 }
 
 func (r *Repository) claimSend(ctx context.Context, senderID int32, convID, clientID int64) (sendClaim, error) {
@@ -40,6 +40,14 @@ func (r *Repository) claimSend(ctx context.Context, senderID int32, convID, clie
 		}
 		if !strings.HasPrefix(value, "pending:") {
 			id, created, ok := strings.Cut(value, ":")
+			created, root, hasRoot := strings.Cut(created, ":")
+			if hasRoot {
+				n, err := strconv.ParseInt(root, 10, 64)
+				if err != nil || n <= 0 {
+					return sendClaim{}, errors.New("invalid cached thread root")
+				}
+				claim.rootID = n
+			}
 			var idErr, timeErr error
 			claim.messageID, idErr = strconv.ParseInt(id, 10, 64)
 			claim.createdAt, timeErr = strconv.ParseInt(created, 10, 64)
@@ -71,6 +79,9 @@ func (r *Repository) finishSend(ctx context.Context, claim sendClaim) error {
 	receipt := ""
 	if claim.messageID > 0 {
 		receipt = fmt.Sprintf("%d:%d", claim.messageID, claim.createdAt)
+		if claim.rootID > 0 {
+			receipt += ":" + strconv.FormatInt(claim.rootID, 10)
+		}
 	}
 	n, err := finalizeSend.Run(ctx, r.rdb, []string{claim.key}, claim.owner, receipt).Int()
 	if err != nil {

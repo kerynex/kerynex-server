@@ -20,10 +20,11 @@ func (r scylla) UpsertMessage(ctx context.Context, env *sharedv1.MessageEnvelope
 	if err != nil || applied {
 		return err
 	}
-	applied, err = r.session.Query(`UPDATE messages SET msg_type=?,body=?,status=?,reply_to_message_id=?,
-        reply_context=?,metadata=?,updated_at=?,edited=?,created_at=? WHERE conversation_id=? AND message_id=?
-        IF sender_id=? AND client_message_id=?`, args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11],
-		env.ConversationId, env.MessageId, env.SenderId, env.ClientMessageId).WithContext(ctx).MapScanCAS(map[string]any{})
+	applied, err = r.session.Query(`UPDATE messages SET msg_type=?,body=?,status=?,
+        metadata=?,updated_at=?,edited=?,created_at=? WHERE conversation_id=? AND message_id=?
+        IF sender_id=? AND client_message_id=? AND reply_to_message_id=? AND thread_root_id=?`,
+		args[3], args[4], args[5], args[8], args[9], args[10], args[11],
+		env.ConversationId, env.MessageId, env.SenderId, env.ClientMessageId, args[6], args[7]).WithContext(ctx).MapScanCAS(map[string]any{})
 	if err == nil && !applied {
 		return fmt.Errorf("message identity conflict")
 	}
@@ -45,7 +46,13 @@ func (r scylla) GetMessage(ctx context.Context, conv, id int64) (*sharedv1.Messa
 // CQL cannot anti-join deletion deltas. Advance the cursor over the raw
 // rows, including hidden ones, until there are enough visible messages.
 func (r scylla) History(ctx context.Context, user int32, conv int64, w Window) ([]*sharedv1.MessageEnvelope, error) {
-	q := "SELECT " + columns + " FROM messages WHERE conversation_id=? AND message_id>? AND message_id<=? ORDER BY message_id"
+	q := "SELECT " + columns + " FROM messages WHERE conversation_id=?"
+	args := []any{conv}
+	if w.ThreadRootID > 0 {
+		q = "SELECT message_id FROM messages_by_thread WHERE conversation_id=? AND thread_root_id=?"
+		args = append(args, w.ThreadRootID)
+	}
+	q += " AND message_id>? AND message_id<=? ORDER BY message_id"
 	if w.Forward {
 		q += " ASC LIMIT ?"
 	} else {
@@ -53,12 +60,16 @@ func (r scylla) History(ctx context.Context, user int32, conv int64, w Window) (
 	}
 	var out []*sharedv1.MessageEnvelope
 	for len(out) < w.Limit && w.Through > w.After {
-		it := r.session.Query(q, conv, w.After, w.Through, w.Limit).WithContext(ctx).Iter()
+		it := r.session.Query(q, append(args, w.After, w.Through, w.Limit)...).WithContext(ctx).Iter()
 		var ids []int64
 		var rows []record
 		for {
 			var rec record
-			if !it.Scan(rec.fields()...) {
+			fields := rec.fields()
+			if w.ThreadRootID > 0 {
+				fields = fields[:1]
+			}
+			if !it.Scan(fields...) {
 				break
 			}
 			ids = append(ids, rec.id)
@@ -67,17 +78,20 @@ func (r scylla) History(ctx context.Context, user int32, conv int64, w Window) (
 		if err := it.Close(); err != nil {
 			return nil, fmt.Errorf("message history: %w", err)
 		}
-		deleted, err := r.queryDeletedMessageIDs(ctx, user, conv, ids)
+		var visible map[int64]*sharedv1.MessageEnvelope
+		var err error
+		if w.ThreadRootID > 0 {
+			visible, err = r.VisibleByIDs(ctx, user, conv, ids)
+		} else {
+			visible, err = r.decodeVisible(ctx, user, conv, ids, rows)
+		}
 		if err != nil {
 			return nil, err
 		}
-		for i := range rows {
-			if deleted[rows[i].id] {
+		for _, id := range ids {
+			env := visible[id]
+			if env == nil || (w.ThreadRootID > 0 && env.GetThreadRootId() != w.ThreadRootID) {
 				continue
-			}
-			env, err := rows[i].envelope(conv)
-			if err != nil {
-				return nil, err
 			}
 			out = append(out, env)
 			if len(out) == w.Limit {
@@ -95,6 +109,45 @@ func (r scylla) History(ctx context.Context, user int32, conv int64, w Window) (
 		}
 	}
 	return out, nil
+}
+
+// VisibleByIDs reads canonical rows, never a second copy of the message body.
+func (r scylla) VisibleByIDs(ctx context.Context, user int32, conv int64, ids []int64) (map[int64]*sharedv1.MessageEnvelope, error) {
+	rows := make([]record, 0, len(ids))
+	for chunk := range slices.Chunk(ids, 100) {
+		it := r.session.Query("SELECT "+columns+" FROM messages WHERE conversation_id=? AND message_id IN ?", conv, chunk).WithContext(ctx).Iter()
+		for {
+			var row record
+			if !it.Scan(row.fields()...) {
+				break
+			}
+			rows = append(rows, row)
+		}
+		if err := it.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return r.decodeVisible(ctx, user, conv, ids, rows)
+}
+
+func (r scylla) decodeVisible(ctx context.Context, user int32, conv int64, ids []int64, rows []record) (map[int64]*sharedv1.MessageEnvelope, error) {
+	deleted, err := r.queryDeletedMessageIDs(ctx, user, conv, ids)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[int64]*sharedv1.MessageEnvelope, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		if deleted[row.id] {
+			continue
+		}
+		env, err := row.envelope(conv)
+		if err != nil {
+			return nil, err
+		}
+		result[row.id] = env
+	}
+	return result, nil
 }
 
 // queryDeletedMessageIDs returns a set of message IDs that the user

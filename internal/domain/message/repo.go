@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kerynex/kerynex-server/internal/session"
 	"math"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/kerynex/kerynex-server/internal/model"
+	"github.com/kerynex/kerynex-server/internal/session"
 	"github.com/kerynex/kerynex-server/internal/storage"
 	"github.com/redis/go-redis/v9"
 )
@@ -146,14 +146,21 @@ func (r *Repository) visibleMessage(ctx context.Context, userID int32, conv, id 
 // GetMessageHistory applies the user's deletion watermark before paging.
 // A missing membership row is normal before the first delivery.
 func (r *Repository) GetMessageHistory(ctx context.Context, userID int32, conversationID int64, beforeID, afterID *int64, limit int) ([]*sharedv1.MessageEnvelope, error) {
+	return r.history(ctx, userID, conversationID, 0, beforeID, afterID, limit)
+}
+
+func (r *Repository) history(ctx context.Context, userID int32, conversationID, root int64, beforeID, afterID *int64, limit int) ([]*sharedv1.MessageEnvelope, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	w := storage.Window{Through: math.MaxInt64, Limit: limit + 1}
+	w := storage.Window{Through: math.MaxInt64, Limit: limit + 1, ThreadRootID: root}
 	err := r.pg.QueryRow(ctx,
 		`SELECT COALESCE(max_deleted_message_id,0) FROM user_conversations WHERE conversation_id=$1 AND user_id=$2`, conversationID, userID).Scan(&w.After)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("read deletion watermark: %w", err)
+	}
+	if root > 0 {
+		w.After = max(w.After, root)
 	}
 	if afterID != nil {
 		w.After = max(w.After, *afterID)
@@ -221,14 +228,4 @@ func (r *Repository) ListOnlineDevices(ctx context.Context, userID int32) ([]str
 		}
 	}
 	return online, nil
-}
-
-// GetUserNickname returns the nickname for a user ID.
-func (r *Repository) GetUserNickname(ctx context.Context, userID int32) (string, error) {
-	var nickname string
-	err := r.pg.QueryRow(ctx, `SELECT nickname FROM users WHERE id = $1`, userID).Scan(&nickname)
-	if err != nil {
-		return "", fmt.Errorf("get user nickname: %w", err)
-	}
-	return nickname, nil
 }

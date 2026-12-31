@@ -18,10 +18,12 @@ func (p postgres) UpsertMessage(ctx context.Context, env *sharedv1.MessageEnvelo
 	result, err := p.pool.Exec(ctx, insertMessage+`($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
  ON CONFLICT (conversation_id,message_id) DO UPDATE SET
  sender_id=excluded.sender_id,msg_type=excluded.msg_type,body=excluded.body,status=excluded.status,
- reply_to_message_id=excluded.reply_to_message_id,reply_context=excluded.reply_context,
+
  metadata=excluded.metadata,updated_at=excluded.updated_at,edited=excluded.edited,
  created_at=excluded.created_at,client_message_id=excluded.client_message_id
- WHERE messages.sender_id=excluded.sender_id AND messages.client_message_id=excluded.client_message_id`, args...)
+ WHERE messages.sender_id=excluded.sender_id AND messages.client_message_id=excluded.client_message_id
+ AND messages.reply_to_message_id=excluded.reply_to_message_id
+ AND messages.thread_root_id IS NOT DISTINCT FROM excluded.thread_root_id`, args...)
 	if err == nil && result.RowsAffected() != 1 {
 		return fmt.Errorf("message identity conflict")
 	}
@@ -43,13 +45,19 @@ func (p postgres) GetMessage(ctx context.Context, conv, id int64) (*sharedv1.Mes
 func (p postgres) History(ctx context.Context, user int32, conv int64, w Window) ([]*sharedv1.MessageEnvelope, error) {
 	q := "SELECT " + columns + ` FROM messages m WHERE m.conversation_id=$1 AND m.message_id>$2 AND m.message_id<=$3
  AND NOT EXISTS (SELECT 1 FROM user_message_deltas d WHERE d.user_id=$4 AND d.conversation_id=m.conversation_id
- AND d.message_id=m.message_id AND d.op_type=1) ORDER BY m.message_id`
+ AND d.message_id=m.message_id AND d.op_type=1)`
+	args := []any{conv, w.After, w.Through, user, w.Limit}
+	if w.ThreadRootID > 0 {
+		q += " AND m.thread_root_id=$6"
+		args = append(args, w.ThreadRootID)
+	}
+	q += " ORDER BY m.message_id"
 	if w.Forward {
 		q += " ASC"
 	} else {
 		q += " DESC"
 	}
-	rows, err := p.pool.Query(ctx, q+" LIMIT $5", conv, w.After, w.Through, user, w.Limit)
+	rows, err := p.pool.Query(ctx, q+" LIMIT $5", args...)
 	if err != nil {
 		return nil, fmt.Errorf("message history: %w", err)
 	}
@@ -60,6 +68,28 @@ func (p postgres) History(ctx context.Context, user int32, conv int64, w Window)
 		}
 		return r.envelope(conv)
 	})
+}
+
+func (p postgres) VisibleByIDs(ctx context.Context, user int32, conv int64, ids []int64) (map[int64]*sharedv1.MessageEnvelope, error) {
+	rows, err := p.pool.Query(ctx, "SELECT "+columns+` FROM messages m WHERE m.conversation_id=$1 AND m.message_id=ANY($2)
+     AND NOT EXISTS (SELECT 1 FROM user_message_deltas d WHERE d.user_id=$3 AND d.conversation_id=m.conversation_id AND d.message_id=m.message_id AND d.op_type=1)`, conv, ids, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[int64]*sharedv1.MessageEnvelope, len(ids))
+	for rows.Next() {
+		var r record
+		if err := rows.Scan(r.fields()...); err != nil {
+			return nil, err
+		}
+		e, err := r.envelope(conv)
+		if err != nil {
+			return nil, err
+		}
+		result[r.id] = e
+	}
+	return result, rows.Err()
 }
 
 func (p postgres) DeleteUserMessages(ctx context.Context, user int32, conv int64, ids []int64) (int32, error) {

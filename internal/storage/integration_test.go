@@ -66,6 +66,7 @@ func TestStorageContract(t *testing.T) {
 	user := int32(1_000_000_000 + conv%900_000_000)
 	m := envelope(conv, 2, "hello")
 	m.ReplyTo = &sharedv1.ReplyContext{MessageId: 1}
+	m.ThreadRootId = proto.Int64(1)
 	missing, err := s.Messages.GetMessage(ctx, conv, 2)
 	require.NoError(t, err)
 	require.Nil(t, missing)
@@ -255,5 +256,111 @@ func TestConcurrentWriters(t *testing.T) {
 		require.True(t, ids[int64(i+8)])
 		require.Equal(t, int32(i+1), row.Sn)
 		require.Equal(t, bySN[row.Sn], row.GetMessageEnvelope().GetMessageId())
+	}
+}
+
+func TestThreadIndex(t *testing.T) {
+	s := openStore(t)
+	ctx := t.Context()
+	conv := time.Now().UnixNano()
+	user := int32(42)
+	for _, c := range []int64{conv, conv + 1} {
+		for _, edge := range [][2]int64{{101, 0}, {102, 101}, {103, 0}, {104, 102}, {105, 101}} {
+			m := envelope(c, edge[0], "message")
+			if edge[1] != 0 {
+				m.ThreadRootId = proto.Int64(101)
+				m.ReplyTo = &sharedv1.ReplyContext{MessageId: edge[1]}
+			}
+			require.NoError(t, s.Messages.UpsertMessage(ctx, m))
+			require.NoError(t, s.Messages.UpsertMessage(ctx, m))
+		}
+	}
+	w := storage.Window{ThreadRootID: 101, Through: math.MaxInt64, Limit: 2}
+	check := func(ids ...int64) {
+		t.Helper()
+		start := time.Now()
+		page, err := s.Messages.History(ctx, user, conv, w)
+		t.Logf("thread query returned %d rows in %s", len(page), time.Since(start))
+		require.NoError(t, err)
+		require.Len(t, page, len(ids))
+		for i, m := range page {
+			require.Equal(t, conv, m.ConversationId)
+			require.Equal(t, ids[i], m.MessageId)
+			require.Equal(t, int64(101), m.GetThreadRootId())
+		}
+	}
+	check(105, 104)
+	w.Through = 103
+	check(102)
+	w.Forward, w.After, w.Through = true, 102, math.MaxInt64
+	check(104, 105)
+	m, err := s.Messages.GetMessage(ctx, conv, 104)
+	require.NoError(t, err)
+	require.Equal(t, int64(102), m.GetReplyTo().GetMessageId())
+	m.Edited = true
+	m.Body.GetText().Text = "updated"
+	require.NoError(t, s.Messages.UpsertMessage(ctx, m))
+	m.ThreadRootId = proto.Int64(102)
+	require.Error(t, s.Messages.UpsertMessage(ctx, m))
+	_, err = s.Messages.DeleteUserMessages(ctx, user, conv, []int64{102, 104})
+	require.NoError(t, err)
+	w.After = 0
+	check(105)
+	user++
+	check(102, 104)
+	w.ThreadRootID = 103
+	check()
+}
+
+func TestScyllaThreadBackfill(t *testing.T) {
+	var cfg config.SyncConfig
+	ctx := t.Context()
+	require.NoError(t, kxconfig.Load(ctx, &cfg, kxconfig.NewFileSource(os.Getenv("KERYNEX_STORAGE_TEST_CONFIG"))))
+	if cfg.Storage.Message != config.Scylla {
+		return
+	}
+	db, err := infra.NewScylla(cfg.Scylla)
+	require.NoError(t, err)
+	defer db.Close()
+	conv := time.Now().UnixNano()
+	for _, c := range []int64{conv, conv + 1} {
+		for _, id := range []int64{1, 2, 3} {
+			parent := id - 1
+			if c != conv && id == 2 {
+				parent = 0
+			}
+			require.NoError(t, db.Query("INSERT INTO messages(conversation_id,message_id,reply_to_message_id) VALUES (?,?,?)", c, id, parent).WithContext(ctx).Exec())
+		}
+	}
+	n, err := storage.BackfillThreadRoots(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), n)
+	n, err = storage.BackfillThreadRoots(ctx, db)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	for i := int64(0); i < 2; i++ {
+		var id int64
+		require.NoError(t, db.Query("SELECT message_id FROM messages_by_thread WHERE conversation_id=? AND thread_root_id=? AND message_id=?", conv+i, i+1, 3).WithContext(ctx).Scan(&id))
+		require.Equal(t, int64(3), id)
+	}
+}
+
+func TestThreadWidePage(t *testing.T) {
+	s := openStore(t)
+	conv := time.Now().UnixNano()
+	ctx := t.Context()
+	root := envelope(conv, 100, "root")
+	require.NoError(t, s.Messages.UpsertMessage(ctx, root))
+	for id := int64(101); id <= 301; id++ {
+		m := envelope(conv, id, "reply")
+		m.ThreadRootId = proto.Int64(100)
+		m.ReplyTo = &sharedv1.ReplyContext{MessageId: 100}
+		require.NoError(t, s.Messages.UpsertMessage(ctx, m))
+	}
+	page, err := s.Messages.History(ctx, 42, conv, storage.Window{After: 100, Through: 301, Limit: 201, ThreadRootID: 100, Forward: true})
+	require.NoError(t, err)
+	require.Len(t, page, 201)
+	for i, m := range page {
+		require.Equal(t, 101+int64(i), m.MessageId)
 	}
 }
