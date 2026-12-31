@@ -110,6 +110,9 @@ func (c sendClaim) receipt() *apiv1.SendMessageResponse {
 }
 
 func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessageParams) (*apiv1.SendMessageResponse, error) {
+	if err := s.repo.checkSending(ctx, userID); err != nil {
+		return nil, err
+	}
 	if err := authorizeContent(req.Body, req.AgentSend); err != nil {
 		return nil, err
 	}
@@ -256,6 +259,12 @@ func (s *Service) EditMessage(ctx context.Context, userID int32, conversationID,
 	}
 
 	now := time.Now().UnixMilli()
+	if err := s.repo.checkSending(ctx, userID); err != nil {
+		return 0, err
+	}
+	if _, err = s.repo.pg.Exec(ctx, "DELETE FROM agent_grants WHERE conversation_id=$1 AND message_id=$2", conversationID, messageID); err != nil {
+		return 0, err
+	}
 	msg.Body = newBody
 	msg.UpdatedAt = &now
 	msg.Edited = true
@@ -304,7 +313,33 @@ func (s *Service) RecallMessage(ctx context.Context, userID int32, conversationI
 		ConversationId: conversationID,
 		Envelope:       msg,
 	}
-	return s.queueRecall(ctx, event)
+	rows, err := s.repo.pg.Query(ctx, "DELETE FROM agent_grants WHERE conversation_id=$1 AND message_id=$2 RETURNING agent_id,expires_at>now()", conversationID, messageID)
+	if err != nil {
+		return err
+	}
+	var agents []int32
+	for rows.Next() {
+		var target int32
+		var active bool
+		if err := rows.Scan(&target, &active); err != nil {
+			rows.Close()
+			return err
+		}
+		if active {
+			agents = append(agents, target)
+		}
+	}
+	if rows.Err() != nil {
+		return rows.Err()
+	}
+	if err = s.queueRecall(ctx, event); err != nil {
+		return err
+	}
+	for _, target := range agents {
+		tombstone := &sharedv1.MessageEnvelope{ConversationId: conversationID, MessageId: messageID, SenderId: userID, CreatedAt: msg.CreatedAt, UpdatedAt: &now, Body: msg.Body}
+		_ = s.pub.PublishUpdate(ctx, target, &natsv1.UpdateEvent{UserId: target, Update: &sharedv1.SnUpdate{Update: &sharedv1.SnUpdate_MessageEnvelope{MessageEnvelope: tombstone}}})
+	}
+	return nil
 }
 
 func (s *Service) DeleteMessages(ctx context.Context, userID int32, conversationID int64, messageIDs []int64) (int32, error) {
@@ -316,6 +351,9 @@ func (s *Service) DeleteMessages(ctx context.Context, userID int32, conversation
 		return 0, kxerr.ErrNotConversationMember
 	}
 
+	if _, err = s.repo.pg.Exec(ctx, "DELETE FROM agent_grants WHERE owner_id=$1 AND conversation_id=$2 AND message_id=ANY($3)", userID, conversationID, messageIDs); err != nil {
+		return 0, err
+	}
 	count, err := s.repo.DeleteUserMessages(ctx, userID, conversationID, messageIDs)
 	if err != nil {
 		return 0, err
@@ -349,6 +387,9 @@ func (s *Service) DeleteHistory(ctx context.Context, userID int32, conversationI
 		return kxerr.ErrNotConversationMember
 	}
 
+	if _, err = s.repo.pg.Exec(ctx, "DELETE FROM agent_grants WHERE owner_id=$1 AND conversation_id=$2 AND message_id<=$3", userID, conversationID, upToMessageID); err != nil {
+		return err
+	}
 	if err := s.repo.DeleteUserHistory(ctx, userID, conversationID, upToMessageID); err != nil {
 		return err
 	}

@@ -115,6 +115,9 @@ func (c *CompositeCodeSender) SendSMS(ctx context.Context, phone string, code st
 }
 
 func (c *CompositeCodeSender) SendEmail(ctx context.Context, email string, code string) error {
+	if ctx.Value(mailPurpose{}) == true {
+		return c.email.SendEmail(ctx, email, "Kerynex account deletion / 账号注销", fmt.Sprintf("<p>Permanent deletion / 永久注销</p><strong>%s</strong><p>Valid for 5 minutes. Only enter this if you requested permanent removal. Never share it. / 仅用于本人申请的永久注销，五分钟内有效，请勿转发。</p>", code))
+	}
 	subject, err := renderTemplate(c.emailSubject, code)
 	if err != nil {
 		return fmt.Errorf("render email subject template: %w", err)

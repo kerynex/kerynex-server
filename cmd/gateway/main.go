@@ -65,6 +65,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	agentRepo := agent.NewPGRepo(d.DB)
 	agentTokenLookup := gateway.NewRedisWithDBFallbackLookup(d.Redis, agentRepo)
 	wsHandler := gateway.NewHandler(d.Redis, d.JS, pub, sessionLookup, agentTokenLookup, cfg.CORS.AllowedOrigins)
+	wsHandler.Grants = d.DB
 
 	addr := fmt.Sprintf("%s:%d", cfg.Listen.Host, cfg.Listen.Port)
 	mux := http.NewServeMux()

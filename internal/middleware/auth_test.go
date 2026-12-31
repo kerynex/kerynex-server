@@ -44,6 +44,8 @@ func TestPublicRPCPolicy(t *testing.T) {
 		{"Message", "agent", "PushStreamDelta EndStream ErrorStream AnswerCardAction"},
 		{"Message", "both", "SetMessageReaction RemoveMessageReaction ListMessageReactors SendMessage EditMessage DeleteMessages DeleteHistory RecallMessage GetMessage GetMessageHistory GetThreadHistory SubmitCardAction"},
 		{"Push", "user", "RegisterToken UnregisterToken"},
+		{"Help", "public", "RequestHelpCode SubmitHelp ReadHelp DeleteByEmail"},
+		{"Safety", "user", "RequestAccountDeletion DeleteAccount ReportMessage ContactSupport ListCases GrantAgentAccess RevokeAgentAccess ListAgentGrants"},
 		{"Sync", "user", "GetDifference GetCurrentState"},
 	}
 	expected := make(map[string]string)

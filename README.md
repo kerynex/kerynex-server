@@ -73,6 +73,8 @@ curl -fsS http://localhost:8444/healthz
 
 ## 邮箱与文件
 
+[账号、举报与授权运维](docs/SAFETY.md)说明上线前检查、管理员处理工单和复核申诉的步骤，以及账号注销和 Agent 授权的边界。
+
 [邮箱和文件配置](docs/MAIL_MEDIA.md)介绍 SMTP、SES、OSS 直传、S3 和 MinIO 的选择、权限边界与自动清理。单机模式可按需独立启用邮件和文件。使用外部对象存储时无需新增本地进程。
 
 ## 协议与集成测试

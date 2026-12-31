@@ -30,6 +30,8 @@ var agentRootUserID int32
 
 // Env holds Connect RPC clients for all services.
 type Env struct {
+	Help         apiv1connect.HelpServiceClient
+	Safety       apiv1connect.SafetyServiceClient
 	Auth         apiv1connect.AuthServiceClient
 	User         apiv1connect.UserServiceClient
 	Contact      apiv1connect.ContactServiceClient

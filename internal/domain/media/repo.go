@@ -13,7 +13,7 @@ import (
 
 // Repository defines database operations for the files table.
 type Repository interface {
-	track(context.Context, string, string, string, int64, config.MediaLimits) error
+	track(context.Context, string, string, string, int32, int64, config.MediaLimits) error
 	cleanupOne(context.Context, string, removeObjects) (bool, error)
 	Create(ctx context.Context, f *model.File) error
 	FindByID(ctx context.Context, fileID string) (*model.File, error)
@@ -40,6 +40,13 @@ func (r *PGRepo) Create(ctx context.Context, f *model.File) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var active bool
+	if err := tx.QueryRow(ctx, "SELECT NOT retired FROM users WHERE id=$1 FOR SHARE", f.UploaderID).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return errors.New("uploader no longer active")
+	}
 	// Exchange half the reservation for the permanent charge atomically.
 	tag, err := tx.Exec(ctx, "UPDATE media_cleanup SET reserved_bytes=greatest($2::bigint,16384) WHERE file_id=$1 AND reserved_bytes>=2*greatest($2::bigint,16384)", f.FileID, f.Size)
 	if err != nil {
@@ -65,7 +72,7 @@ func (r *PGRepo) Create(ctx context.Context, f *model.File) error {
 
 func (r *PGRepo) FindByID(ctx context.Context, fileID string) (*model.File, error) {
 	var f model.File
-	err := r.pool.QueryRow(ctx, `SELECT `+fileColumns+` FROM files WHERE file_id = $1`, fileID).Scan(
+	err := r.pool.QueryRow(ctx, `SELECT `+fileColumns+` FROM files WHERE file_id = $1 AND NOT EXISTS (SELECT 1 FROM users WHERE id=uploader_id AND retired)`, fileID).Scan(
 		&f.FileID, &f.UploaderID, &f.Purpose, &f.ContentType, &f.FileName,
 		&f.Size, &f.Checksum, &f.Width, &f.Height, &f.DurationMS, &f.ThumbnailFileID,
 		&f.PublicURL, &f.CreatedAt,

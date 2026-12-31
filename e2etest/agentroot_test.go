@@ -53,7 +53,7 @@ func setupAgentRootEnv(t *testing.T) (int32, string, *WSClient, int64) {
 // matching the predicate. Returns the reply text.
 func sendSlashCommand(t *testing.T, ctx context.Context, userToken string, ws *WSClient, convID int64, text string, match func(string) bool) string {
 	t.Helper()
-	_, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
+	sharedMsg, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
 		ConversationId:  convID,
 		ClientMessageId: rand.Int64N(999999999) + 1, //nolint:gosec
 		Body: &sharedv1.MessageBody{
@@ -62,6 +62,7 @@ func sendSlashCommand(t *testing.T, ctx context.Context, userToken string, ws *W
 		},
 	}))
 	require.NoError(t, err)
+	shareTest(t, userToken, convID, sharedMsg.Msg.MessageId, agentRootUserID, false)
 
 	sn := ws.WaitForSnUpdate(30*time.Second, func(sn *sharedv1.SnUpdate) bool {
 		e := sn.GetMessageEnvelope()
@@ -327,7 +328,7 @@ func TestAgentRoot_LLM_CreateAgent(t *testing.T) {
 	_, userToken, ws, convID := setupAgentRootEnv(t)
 
 	agentUsername := fmt.Sprintf("llm_bot_%d", rand.Int64N(999999)+1) //nolint:gosec
-	_, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
+	sharedMsg, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
 		ConversationId:  convID,
 		ClientMessageId: rand.Int64N(999999999) + 1, //nolint:gosec
 		Body: &sharedv1.MessageBody{
@@ -336,6 +337,7 @@ func TestAgentRoot_LLM_CreateAgent(t *testing.T) {
 		},
 	}))
 	require.NoError(t, err)
+	shareTest(t, userToken, convID, sharedMsg.Msg.MessageId, agentRootUserID, false)
 
 	sn := ws.TryWaitForSnUpdate(llmTimeout, func(sn *sharedv1.SnUpdate) bool {
 		e := sn.GetMessageEnvelope()
@@ -375,7 +377,7 @@ func TestAgentRoot_LLM_ListAgents(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	ws.DrainUpdates()
 
-	_, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
+	sharedMsg, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
 		ConversationId:  convID,
 		ClientMessageId: rand.Int64N(999999999) + 1, //nolint:gosec
 		Body: &sharedv1.MessageBody{
@@ -384,6 +386,7 @@ func TestAgentRoot_LLM_ListAgents(t *testing.T) {
 		},
 	}))
 	require.NoError(t, err)
+	shareTest(t, userToken, convID, sharedMsg.Msg.MessageId, agentRootUserID, false)
 
 	sn := ws.TryWaitForSnUpdate(llmTimeout, func(sn *sharedv1.SnUpdate) bool {
 		e := sn.GetMessageEnvelope()
@@ -402,7 +405,7 @@ func TestAgentRoot_LLM_HelpFallback(t *testing.T) {
 	ctx := context.Background()
 	_, userToken, ws, convID := setupAgentRootEnv(t)
 
-	_, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
+	sharedMsg, err := env.Message.SendMessage(ctx, WithAuth(userToken, &apiv1.SendMessageRequest{
 		ConversationId:  convID,
 		ClientMessageId: rand.Int64N(999999999) + 1, //nolint:gosec
 		Body: &sharedv1.MessageBody{
@@ -411,6 +414,7 @@ func TestAgentRoot_LLM_HelpFallback(t *testing.T) {
 		},
 	}))
 	require.NoError(t, err)
+	shareTest(t, userToken, convID, sharedMsg.Msg.MessageId, agentRootUserID, false)
 
 	sn := ws.TryWaitForSnUpdate(llmTimeout, func(sn *sharedv1.SnUpdate) bool {
 		e := sn.GetMessageEnvelope()

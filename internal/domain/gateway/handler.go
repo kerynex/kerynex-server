@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kerynex/kerynex-x/kxlog"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 // Authentication is dispatched by token prefix: kxs_ → SessionLookup
 // (user session), kxa_ → AgentTokenLookup (agent token).
 type Handler struct {
+	Grants         *pgxpool.Pool
 	rdb            redis.UniversalClient
 	js             nats.JetStreamContext
 	pub            *infra.Publisher
@@ -69,6 +71,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	conn := newConn(ws, userID, deviceID, tokenHash, sessionID, h.session, isAgent, h.rdb, h.js, h.pub)
+	conn.grants = h.Grants
 	conn.start(ctx)
 }
 

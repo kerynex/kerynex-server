@@ -90,7 +90,7 @@ func (r *PGDeviceRepo) EvictAndUpsertTx(ctx context.Context, d *model.DeviceSess
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var password string
-	if err = tx.QueryRow(ctx, "SELECT COALESCE(password_hash,'') FROM users WHERE id=$1 FOR UPDATE", d.UserID).Scan(&password); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT COALESCE(password_hash,'') FROM users WHERE id=$1 AND NOT retired FOR UPDATE", d.UserID).Scan(&password); err != nil {
 		return nil, fmt.Errorf("lock account: %w", err)
 	}
 	if password != expectedPassword {
@@ -128,12 +128,14 @@ const (
 	SetPassword
 	ChangePassword
 	ResetPassword
+	RetireAccount
+	VerifiedEmailRetirement
 )
 
-// SessionChange is applied under the same account lock as login. ResetPassword
-// is the only operation authorized by a one-time code instead of a login.
+// SessionChange is applied under the same account lock as login.
 type SessionChange struct {
 	Kind                       ChangeKind
+	VerifiedEmail              string
 	DeviceID, SessionID        string
 	PreviousHash, PasswordHash string
 }
@@ -145,10 +147,18 @@ func (r *PGDeviceRepo) ApplySessionChange(ctx context.Context, actor middleware.
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var password string
-	if err = tx.QueryRow(ctx, "SELECT COALESCE(password_hash,'') FROM users WHERE id=$1 FOR UPDATE", actor.UserID).Scan(&password); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT COALESCE(password_hash,'') FROM users WHERE id=$1 AND NOT retired FOR UPDATE", actor.UserID).Scan(&password); err != nil {
 		return nil, err
 	}
-	if change.Kind != ResetPassword {
+	if change.Kind == VerifiedEmailRetirement {
+		var matches bool
+		if err := tx.QueryRow(ctx, "SELECT COALESCE(email=$2 AND email<>'',false) FROM users WHERE id=$1", actor.UserID, change.VerifiedEmail).Scan(&matches); err != nil {
+			return nil, err
+		}
+		if !matches {
+			return nil, kxerr.ErrVerifyCodeInvalid
+		}
+	} else if change.Kind != ResetPassword {
 		var valid bool
 		if actor.SessionID == "" || actor.DeviceID == "" {
 			return nil, kxerr.ErrInvalidToken
@@ -185,6 +195,11 @@ func (r *PGDeviceRepo) ApplySessionChange(ctx context.Context, actor middleware.
 		rows, err = tx.Query(ctx, base+" AND device_id=$2 AND session_id=$3"+result, actor.UserID, change.DeviceID, change.SessionID)
 	case ChangePassword:
 		rows, err = tx.Query(ctx, base+" AND device_id<>$2"+result, actor.UserID, actor.DeviceID)
+	case RetireAccount, VerifiedEmailRetirement:
+		if err := retire(ctx, tx, actor.UserID); err != nil {
+			return nil, err
+		}
+		fallthrough
 	case RevokeAll, ResetPassword:
 		rows, err = tx.Query(ctx, base+result, actor.UserID)
 	default:

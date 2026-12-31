@@ -31,13 +31,10 @@ func setup(ctx context.Context, cfg *config.WorkerConfig) (*deps, error) {
 		return nil, err
 	}
 
-	var pg *pgxpool.Pool
-	if cfg.FCM.Enabled {
-		pg, err = infra.NewPostgres(ctx, cfg.Postgres)
-		if err != nil {
-			nc.Close()
-			return nil, err
-		}
+	pg, err := infra.NewPostgres(ctx, cfg.Postgres)
+	if err != nil {
+		nc.Close()
+		return nil, err
 	}
 
 	return &deps{

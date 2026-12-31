@@ -59,6 +59,23 @@ if data=$(timeout 8 runuser -u kxpg -- /opt/kerynex/runtime/pgsql/bin/psql -XAtq
 else
     warn 'capacity query failed'
 fi
+# Expose counts only. No email, case, account or receipt identifiers.
+sql="SELECT count(*) FILTER (WHERE completed_at IS NULL),
+ count(*) FILTER (WHERE completed_at IS NULL AND (attempts>0 OR requested_at<now()-interval '1 hour')),
+ (SELECT count(*) FROM safety_cases WHERE status='open'),
+ (SELECT count(*) FROM safety_cases WHERE status='open' AND created_at+CASE WHEN reason IN ('unsafe','abuse') THEN interval '4 hours' ELSE interval '24 hours' END<now())
+ FROM account_erasure"
+if data=$(timeout 8 runuser -u kxpg -- /opt/kerynex/runtime/pgsql/bin/psql -XAtq -h /run/kxpg -d kerynex -v ON_ERROR_STOP=1 -c "$sql") &&
+    [[ $data =~ ^[0-9]+(\|[0-9]+){3}$ ]]; then
+    IFS='|' read -r jobs delayed cases overdue <<<"$data"
+    emit erasure_pending "$jobs"
+    emit erasure_delayed "$delayed"
+    emit cases_open "$cases"
+    emit cases_overdue "$overdue"
+    ((delayed==0 && overdue==0)) || warn 'privacy cleanup or case review overdue'
+else
+    warn 'privacy metrics unavailable'
+fi
 # Emit aggregates only. Never export address, IP or reservation identifiers.
 sql="SELECT coalesce(max(used) FILTER (WHERE scope='global' AND expires_at>now()),0),
  count(*) FILTER (WHERE scope='ip' AND used>=20 AND expires_at>now()),

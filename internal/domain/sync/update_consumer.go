@@ -147,6 +147,17 @@ func (c *UpdateConsumer) processUpdate(ctx context.Context, event *natsv1.Update
 
 	userID := event.UserId
 
+	sender := storage.UpdateAuthor(event.Update)
+	var retired, erased bool
+	if err := c.devices.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND retired),EXISTS(SELECT 1 FROM users WHERE id=$2 AND retired)", userID, sender).Scan(&retired, &erased); err != nil {
+		return err
+	}
+	if retired {
+		return nil
+	}
+	if erased {
+		storage.ScrubUpdate(event.Update, sender)
+	}
 	// Membership may have changed while the event was queued for delivery.
 	if id := payloadGroup(event.Update); id > 0 {
 		active, err := storage.ActiveGroupMember(ctx, c.devices.pool, id, userID)

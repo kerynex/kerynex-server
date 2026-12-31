@@ -44,7 +44,7 @@ func TestCapacityLifecycle(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make(chan error, 32)
 	for range cap(results) {
-		wg.Go(func() { results <- r.track(ctx, "local", uuid.NewString(), "private/test", maxFileSize, limits) })
+		wg.Go(func() { results <- r.track(ctx, "local", uuid.NewString(), "private/test", 0, maxFileSize, limits) })
 	}
 	wg.Wait()
 	close(results)
@@ -96,7 +96,7 @@ func TestCapacityLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	run(false)
 	check(0, 0)
-	err = r.track(ctx, "local", id, "private/test", 1, config.MediaLimits{MinFreeBytes: 1 << 60, DiskPath: t.TempDir()})
+	err = r.track(ctx, "local", id, "private/test", 0, 1, config.MediaLimits{MinFreeBytes: 1 << 60, DiskPath: t.TempDir()})
 	require.ErrorIs(t, err, kxerr.ErrMediaRateLimited)
 	check(0, 0)
 }

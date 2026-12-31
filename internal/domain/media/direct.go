@@ -26,7 +26,7 @@ func (s *Service) PrepareUpload(ctx context.Context, uid int32, m *apiv1.Prepare
 	if err != nil {
 		return nil, err
 	}
-	if err := s.files.track(ctx, s.storeID(), id, key+id, m.Size, s.limits); err != nil {
+	if err := s.files.track(ctx, s.storeID(), id, key+id, uid, m.Size, s.limits); err != nil {
 		return nil, err
 	}
 	now := time.Now()

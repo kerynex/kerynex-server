@@ -5,11 +5,11 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
-	"github.com/kerynex/kerynex-server/internal/middleware"
 	kxerr "github.com/kerynex/kerynex-proto/errors"
 	apiv1 "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	"github.com/kerynex/kerynex-proto/gen/go/api/v1/apiv1connect"
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
+	"github.com/kerynex/kerynex-server/internal/middleware"
 )
 
 // Handler implements the ConversationService Connect RPC handler.
@@ -33,6 +33,7 @@ type GroupInfoLookup interface {
 
 // MessageLookup provides message retrieval for conversation list enrichment.
 type MessageLookup interface {
+	RedactRetired(ctx context.Context, rows []*sharedv1.MessageEnvelope) error
 	GetMessage(ctx context.Context, conversationID, messageID int64) (*sharedv1.MessageEnvelope, error)
 }
 
@@ -78,7 +79,7 @@ func (h *Handler) ListConversations(ctx context.Context, req *connect.Request[ap
 	// Fetch the latest message for each conversation.
 	var messages []*sharedv1.MessageEnvelope
 	for _, c := range convs {
-		if c.LastMessageID <= 0 {
+		if id.TokenType == middleware.TokenTypeAgent || c.LastMessageID <= 0 {
 			continue
 		}
 		msg, err := h.messages.GetMessage(ctx, c.ID, c.LastMessageID)
@@ -91,6 +92,9 @@ func (h *Handler) ListConversations(ctx context.Context, req *connect.Request[ap
 		}
 	}
 
+	if err := h.messages.RedactRetired(ctx, messages); err != nil {
+		return nil, kxerr.ToConnect(err)
+	}
 	var relatedUsers []*sharedv1.UserInfo
 	if len(userIDs) > 0 {
 		relatedUsers, _ = h.users.BatchGetUserInfoProto(ctx, userIDs)

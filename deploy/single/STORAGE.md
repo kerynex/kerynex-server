@@ -81,6 +81,20 @@ journalctl -u kerynex-backup.service -n 20
 systemctl enable --now kerynex-backup.timer
 ```
 
+## 独立保存注销清单
+
+快照可能仍含已注销账号。单独保管最新清单，内容仅含账号编号和创建时间。运营方须按注销事件及时更新，恢复前冻结写入再核对。以下命令由受控的管理终端手工执行，使用独立的加密归档目录和接收方。每次生成新的文件，只有导出、加密和完整性校验都成功后才登记为有效版本。备份定时器不会自动完成这些操作。
+
+```bash
+set -euo pipefail
+umask 077
+ledger=$(mktemp "$ARCHIVE/removals.XXXXXXXX")
+admin erasures export --config "$LIVE_CONFIG" | age -r "$RECIPIENT" > "$ledger"
+sha256sum "$ledger" > "$ledger.sha256"
+```
+
+将摘要和版本记录另存至可信位置，定期验证可解密。建议普通快照保留不超过 30 天，按实际政策在所有副本上执行轮转和核销。只要旧快照仍能恢复，就必须保留覆盖其时间范围的最新清单。无法核实清单来源、完整性或时效时保持离线，先核查缺失的注销记录。
+
 ## 恢复
 
 在可信隔离 Linux 环境放置同一版 /opt/kerynex/runtime/age、快照脚本、归档及同名 .sha256 文件。先核实归档和摘要来源，预留解压空间。以 root 恢复至全新目录。身份文件保存在该隔离环境，权限 0600。
@@ -91,7 +105,15 @@ systemctl enable --now kerynex-backup.timer
 
 1. 核对版本、文件权限及数值 UID/GID，保留原数据。解包脚本不会覆盖现有路径或启动服务。
 2. 在隔离恢复主机准备同版本程序与专用账号。停止所有 Kerynex 进程。将恢复目录内的 etc/kerynex、var/lib/kxpg、var/lib/kxnats 和 var/lib/kxstore 成套放回对应的空路径。核实所有权，检查 PostgreSQL 大版本及数据路径。
-3. 使用空的专用 Redis。切勿混用其他时间点的缓存、消息队列或存储。依次启动数据库、Redis、NATS、RustFS，确认健康后再启动服务端和其余组件，暂不接入公网。
+3. 使用空的专用 Redis。切勿混用其他时间点的缓存、消息队列或存储。依次启动数据库、Redis、NATS、RustFS，保持外部连接和投递关闭。迁移数据库至 000004 或更高版本，确认恢复配置只指向隔离库。核对最新注销清单，使用独立身份解密后重放。`--offline` 只表示操作员已确认隔离。
+
+```bash
+set -euo pipefail
+age -d -i "$IDENTITY" "$LEDGER" | admin erasures replay --offline --config "$RECOVERY_CONFIG"
+```
+
+遇到创建时间不匹配或归属冲突应停止并核实，禁止跳过。成功后在隔离网启动清理和同步进程，保持外部投递关闭。执行 `SELECT stage,count(*) FROM account_erasure GROUP BY stage`，确认所有任务处于 `done`，旧账号无法登录，历史与同步记录无已删正文。
+
 4. 对照数据库文件数量、已用与预留额度、文件校验值和消息引用。使用测试账号验证头像、私聊附件、未授权下载拒绝、发送和重连。通过后再切换经审核的专属 Nginx 配置。若核验失败，保持入口关闭并切回完整原数据。
 
 ## 本地回归

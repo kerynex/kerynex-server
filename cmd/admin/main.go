@@ -22,7 +22,7 @@ func main() {
 		Version:      version.GitVersion,
 	}
 
-	root.AddCommand(initAgentRootCmd(), demoUserCmd())
+	root.AddCommand(erasuresCmd(), safetyCmd(), initAgentRootCmd(), demoUserCmd())
 
 	if err := root.Execute(); err != nil {
 		os.Exit(1)

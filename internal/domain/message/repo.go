@@ -136,7 +136,7 @@ func (r *Repository) visibleMessage(ctx context.Context, userID int32, conv, id 
 	if id <= watermark {
 		return nil, nil
 	}
-	rows, err := r.History(ctx, userID, conv, storage.Window{After: id - 1, Through: id, Limit: 1})
+	rows, err := r.authorizedHistory(ctx, userID, conv, storage.Window{After: id - 1, Through: id, Limit: 1})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (r *Repository) history(ctx context.Context, userID int32, conversationID, 
 		}
 		w.Through = *beforeID - 1
 	}
-	return r.History(ctx, userID, conversationID, w)
+	return r.authorizedHistory(ctx, userID, conversationID, w)
 }
 
 // DeleteUserHistory updates max_deleted_message_id in PostgreSQL.
