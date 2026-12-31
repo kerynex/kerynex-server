@@ -8,6 +8,8 @@ package gateway
 import (
 	"context"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kerynex/kerynex-server/internal/storage"
 	"sync"
 	"time"
 
@@ -36,6 +38,7 @@ const (
 // device_id "default", skips session-key checks on heartbeat,
 // and enforces single-connection semantics via kick.
 type Conn struct {
+	grants                      *pgxpool.Pool
 	ws                          *websocket.Conn
 	userID                      int32
 	deviceID                    string
@@ -208,6 +211,21 @@ func (c *Conn) handlePush(msg *nats.Msg) {
 		_ = msg.Ack()
 		c.cancel()
 		return
+	}
+	if c.isAgent {
+		envelope := event.GetSnUpdate().GetMessageEnvelope()
+		if envelope == nil {
+			envelope = event.GetNonSnUpdate().GetMessageEnvelope()
+		}
+		ok, err := storage.AgentVisible(ctx, c.grants, c.userID, envelope)
+		if err != nil {
+			_ = msg.Nak()
+			return
+		}
+		if !ok {
+			_ = msg.Ack()
+			return
+		}
 	}
 	switch p := event.Payload.(type) {
 	case *natsv1.OnlinePushEvent_SnUpdate:

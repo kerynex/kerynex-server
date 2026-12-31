@@ -39,6 +39,9 @@ func NewStreamService(rdb redis.UniversalClient, pub *infra.Publisher, repo *Rep
 // activeStream binds every stream mutation to its original author and message.
 // The START event is persisted asynchronously, so allow a short propagation delay.
 func (s *StreamService) activeStream(ctx context.Context, agent int32, conv, id int64) (*sharedv1.MessageEnvelope, error) {
+	if err := s.repo.checkSending(ctx, agent); err != nil {
+		return nil, err
+	}
 	allowed, err := s.repo.CanSend(ctx, conv, agent)
 	if err != nil {
 		return nil, err

@@ -52,7 +52,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	defer d.Close()
 
 	// Start webhook consumer.
-	webhookConsumer := worker.NewWebhookConsumer()
+	webhookConsumer := worker.NewWebhookConsumer(d.PG)
 	if err := webhookConsumer.Start(d.JS); err != nil {
 		return err
 	}

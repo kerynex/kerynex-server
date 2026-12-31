@@ -6,6 +6,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"time"
 
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
@@ -127,6 +128,15 @@ func (c *MessageConsumer) processMessage(ctx context.Context, event *natsv1.Mess
 		return fmt.Errorf("nil envelope")
 	}
 
+	if env.SenderId > 0 && env.Body.GetRecalled() == nil {
+		var retired bool
+		if err := c.conversations.pool.QueryRow(ctx, "SELECT retired FROM users WHERE id=$1", env.SenderId).Scan(&retired); err != nil {
+			return err
+		}
+		if retired {
+			storage.Redact(env, time.Now().UnixMilli())
+		}
+	}
 	// 1. Persist message (upsert handles new/edit/recall).
 	if err := c.messages.UpsertMessage(ctx, env); err != nil {
 		return fmt.Errorf("upsert message: %w", err)
@@ -172,6 +182,17 @@ func (c *MessageConsumer) processMessage(ctx context.Context, event *natsv1.Mess
 		zap.Any("member_ids", memberIDs),
 	)
 
+	// Agent messages are delivered explicitly by the grant operation.
+	if env.SenderId > 0 {
+		rows, e := c.conversations.pool.Query(ctx, "SELECT id FROM users WHERE id=ANY($1) AND NOT retired AND (account_type=1 OR id=$2)", memberIDs, env.SenderId)
+		if e != nil {
+			return e
+		}
+		memberIDs, e = pgx.CollectRows(rows, pgx.RowTo[int32])
+		if e != nil {
+			return e
+		}
+	}
 	for _, uid := range memberIDs {
 		update := &natsv1.UpdateEvent{
 			UserId: uid,

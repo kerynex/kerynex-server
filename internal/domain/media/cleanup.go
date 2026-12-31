@@ -71,15 +71,16 @@ func (r *PGRepo) cleanupOne(ctx context.Context, store string, remove removeObje
 	// Clear the staging copy after the 15-minute session, independently of
 	// the 25-hour grace period for attaching the completed file to a message.
 	var public string
+	var retired bool
 	var retainUntil time.Time
-	err = tx.QueryRow(ctx, "SELECT public_url,to_timestamp(created_at/1000.0)+interval '25 hours' FROM files WHERE file_id=$1 FOR UPDATE", id).Scan(&public, &retainUntil)
+	err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=uploader_id AND retired),public_url,to_timestamp(created_at/1000.0)+interval '25 hours' FROM files WHERE file_id=$1 FOR UPDATE", id).Scan(&retired, &public, &retainUntil)
 	exists := err == nil
 	if !exists && !errors.Is(err, pgx.ErrNoRows) {
 		return false, err
 	}
-	inGrace := exists && time.Now().Before(retainUntil)
+	inGrace := exists && !retired && time.Now().Before(retainUntil)
 	keep := inGrace
-	if exists && !inGrace {
+	if exists && !retired && !inGrace {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM media_links l LEFT JOIN message_reaction_state r
  USING(conversation_id,message_id) WHERE l.file_id=$1 AND NOT coalesce(r.closed,false))
  OR ($2::text<>'' AND (EXISTS(SELECT 1 FROM users WHERE avatar_url=$2) OR EXISTS(SELECT 1 FROM groups WHERE avatar_url=$2)))`, id, public).Scan(&keep)

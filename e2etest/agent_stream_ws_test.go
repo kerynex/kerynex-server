@@ -187,6 +187,7 @@ func TestAgent_WebSocketConnection(t *testing.T) {
 		},
 	}))
 	require.NoError(t, err)
+	shareTest(t, agent.userToken, agent.convID, sendResp.Msg.MessageId, agent.agentUserID, false)
 	t.Log("user sent message to agent")
 
 	// Agent receives message via WebSocket.
@@ -277,6 +278,7 @@ func TestAgent_WS_EditMessageEvent(t *testing.T) {
 			Content: &sharedv1.MessageBody_Text{Text: &sharedv1.TextContent{Text: "original"}}},
 	}))
 	require.NoError(t, err)
+	shareTest(t, agent.userToken, agent.convID, sendResp.Msg.MessageId, agent.agentUserID, false)
 
 	// Wait for initial MESSAGE via WS.
 	agentWS.WaitForEvent(15*time.Second, agentMessage(agent.convID, sendResp.Msg.MessageId, sharedv1.MessageType_MESSAGE_TYPE_TEXT, false))
@@ -289,6 +291,7 @@ func TestAgent_WS_EditMessageEvent(t *testing.T) {
 			Content: &sharedv1.MessageBody_Text{Text: &sharedv1.TextContent{Text: "edited"}}},
 	}))
 	require.NoError(t, err)
+	shareTest(t, agent.userToken, agent.convID, sendResp.Msg.MessageId, agent.agentUserID, true)
 
 	// Agent should receive another MESSAGE with edited content.
 	evt := agentWS.WaitForEvent(15*time.Second, agentMessage(agent.convID, sendResp.Msg.MessageId, sharedv1.MessageType_MESSAGE_TYPE_TEXT, true))
@@ -313,6 +316,7 @@ func TestAgent_WS_RecallMessageEvent(t *testing.T) {
 			Content: &sharedv1.MessageBody_Text{Text: &sharedv1.TextContent{Text: "to recall"}}},
 	}))
 	require.NoError(t, err)
+	shareTest(t, agent.userToken, agent.convID, sendResp.Msg.MessageId, agent.agentUserID, false)
 
 	// Wait for initial MESSAGE via WS.
 	agentWS.WaitForEvent(15*time.Second, agentMessage(agent.convID, sendResp.Msg.MessageId, sharedv1.MessageType_MESSAGE_TYPE_TEXT, false))
@@ -453,12 +457,13 @@ func TestAgent_WS_GroupMessageEvent(t *testing.T) {
 
 	// B sends a message to the group.
 	convID := int64(groupID)
-	_, err = env.Message.SendMessage(ctx, WithAuth(tokenB, &apiv1.SendMessageRequest{
+	sharedMsg, err := env.Message.SendMessage(ctx, WithAuth(tokenB, &apiv1.SendMessageRequest{
 		ConversationId: convID, ClientMessageId: rand.Int64N(999999999) + 1, //nolint:gosec
 		Body: &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_TEXT,
 			Content: &sharedv1.MessageBody_Text{Text: &sharedv1.TextContent{Text: "hello agent via ws group"}}},
 	}))
 	require.NoError(t, err)
+	shareTest(t, tokenB, convID, sharedMsg.Msg.MessageId, agent.agentUserID, false)
 
 	// Agent should receive MESSAGE via WS — match by text to skip system notifications.
 	evt := agentWS.WaitForEvent(15*time.Second, func(u *apiv1.Update) bool {

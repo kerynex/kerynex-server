@@ -9,6 +9,13 @@ unset KERYNEX_SMTP_YAML KERYNEX_S3_YAML KERYNEX_S3_ENDPOINT KERYNEX_MEDIA_BASE_U
 site=im.example.org
 placeholder=/etc/nginx/conf.d/zz-kerynex-tls.conf
 KERYNEX_RUSTFS=1 ./render.sh "$tmp/conf" "$site"
+grep -Fq "GetThreadHistory" "$tmp/conf/nginx.conf"
+for method in RequestAccountDeletion DeleteAccount ReportMessage ContactSupport ListCases GrantAgentAccess RevokeAgentAccess ListAgentGrants; do
+    grep -F 'SafetyService' "$tmp/conf/nginx.conf" | grep -Fq "$method"
+done
+for method in RequestHelpCode SubmitHelp ReadHelp DeleteByEmail; do
+    grep -F 'HelpService' "$tmp/conf/nginx.conf" | grep -Fq "$method"
+done
 check() {
     awk -v host="$site" -v placeholder="$placeholder" -f ./check-nginx.awk "$tmp/conf/nginx.conf" "$tmp/live"
 }

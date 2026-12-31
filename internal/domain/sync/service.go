@@ -55,6 +55,30 @@ func (s *SyncService) GetDifference(ctx context.Context, userID int32, afterSN i
 	if err := filterGroupReplay(ctx, s.pool, userID, updates); err != nil {
 		return nil, 0, false, false, err
 	}
+	// Scrub replay while background erasure is still catching up.
+	if len(updates) > 0 && s.pool != nil {
+		ids := make([]int32, 0, len(updates))
+		for _, u := range updates {
+			if uid := storage.UpdateAuthor(u); uid > 0 {
+				ids = append(ids, uid)
+			}
+			if uid := u.GetMessageEnvelope().GetReplyTo().GetSenderId(); uid > 0 {
+				ids = append(ids, uid)
+			}
+		}
+		retired, err := storage.Retired(ctx, s.pool, ids)
+		if err != nil {
+			return nil, 0, false, false, err
+		}
+		for _, u := range updates {
+			if id := storage.UpdateAuthor(u); retired[id] {
+				storage.ScrubUpdate(u, id)
+			}
+			if id := u.GetMessageEnvelope().GetReplyTo().GetSenderId(); retired[id] {
+				storage.ScrubUpdate(u, id)
+			}
+		}
+	}
 	// A reply without a root cannot be placed correctly by a reconnecting
 	// client. Use the existing full-sync signal to reload canonical history.
 	for _, u := range updates {

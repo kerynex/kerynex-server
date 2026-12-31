@@ -28,7 +28,7 @@ DB_TESTS = {
     "gateway": ["TestConnectionLease"],
     "auth": ["TestLoginBoundaries", "TestConcurrentLoginRefreshRemoval", "TestConcurrentCodeReservationAndConsumption", "TestVerificationBudgetWindows", "TestConcurrentBudgetBoundaries", "TestVerificationBudgetFailure"],
     "media": ["TestCapacityLifecycle", "TestMediaBudgets"],
-    "message": ["TestSendReservation", "TestReactionTransactions", "TestGroupReactionMembership", "TestReactionFanoutFailureRollsBack"],
+    "message": ["TestCaseRetention", "TestSendReservation", "TestReactionTransactions", "TestGroupReactionMembership", "TestReactionFanoutFailureRollsBack"],
 }
 SKIPS = {
     "TestAgentRoot_LLM_CreateAgent",
@@ -98,9 +98,10 @@ def configure(work, message, update, codec):
     for name in PROGRAMS:
         services[name] = dict(image=IMAGES["redis"], volumes=["./bin:/app:ro", "./config:/cfg:ro"],
                               entrypoint=[f"/app/{name}", "--config", f"/cfg/{name}.yaml"])
-    services["test"] = dict(image=IMAGES["redis"], volumes=["./bin:/app:ro", "./config/sync.yaml:/cfg/sync.yaml:ro"],
+    services["test"] = dict(image=IMAGES["redis"], volumes=["./bin:/app:ro", "./config/sync.yaml:/cfg/sync.yaml:ro", "./config/server.yaml:/cfg/server.yaml:ro"],
                             entrypoint=["sleep", "infinity"], environment={
         "KERYNEX_TEST_REDIS": "redis:6379",
+        "KERYNEX_TEST_ADMIN": "/app/admin",
         "KERYNEX_STORAGE_TEST_CONFIG": "/cfg/sync.yaml",
         "KERYNEX_REACTION_TEST_POSTGRES": f"postgres://kerynex:{pg}@postgres/kerynex?sslmode=disable",
         "KERYNEX_SERVER": "http://server:8080", "KERYNEX_GATEWAY": "ws://gateway:8444",
@@ -185,7 +186,7 @@ def run(work, message, update, codec):
         counts = re.findall(r"^RPC (/api\.v1\.\w+/\w+) (\d+)$", result.stdout, re.M)
         for path, calls in counts:
             print(f"RPC {codec} {path} {calls}")
-        report(result, ["TestThreadHistory", "TestThreadReadPosition", "TestAgent_SelfConfiguration", "TestMessageContentPolicy", "TestGroupSenderDedup", "TestGroupFormerMember", "TestConcurrentGroupExit", "TestGroupLeaveDuringStream", "TestMedia_PrivateAccess"], SKIPS)
+        report(result, ["TestWebErasure", "TestSafetyFiles", "TestSafety", "TestThreadHistory", "TestThreadReadPosition", "TestAgent_SelfConfiguration", "TestMessageContentPolicy", "TestGroupSenderDedup", "TestGroupFormerMember", "TestConcurrentGroupExit", "TestGroupLeaveDuringStream", "TestMedia_PrivateAccess"], SKIPS)
         if not counts or any(calls == "0" for _, calls in counts):
             raise RuntimeError("A public RPC has no decoded response")
     finally:

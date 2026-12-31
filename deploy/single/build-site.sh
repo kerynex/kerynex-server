@@ -10,7 +10,7 @@ mkdir "$tmp/site"
 mkdir "$tmp/kerynex-proto"
 cp -R "$base/kerynex-proto/errors" "$tmp/kerynex-proto/"
 cd "$base/kerynex-site"
-cp -R app components content lib messages public scripts global.d.ts middleware.ts next.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml postcss.config.mjs source.config.ts tsconfig.json "$tmp/site/"
+cp -R app components content lib messages public scripts global.d.ts instrumentation.ts middleware.ts next.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml postcss.config.mjs source.config.ts tsconfig.json "$tmp/site/"
 mkdir -p "$tmp/site/public/api-data"
 (cd "$base/kerynex-proto/proto" && buf build --path api/v1 --path shared/v1 -o "$tmp/site/public/api-data/descriptor.json")
 docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp/kx-build --cpus 3 -v "$tmp:/build" -w /build/site \

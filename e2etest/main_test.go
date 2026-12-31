@@ -49,6 +49,8 @@ func TestMain(m *testing.M) {
 		options = append(options, connect.WithInterceptors(connect.UnaryInterceptorFunc(coverage.observe)))
 	}
 	env = &Env{
+		Help:         apiv1connect.NewHelpServiceClient(c, addr, options...),
+		Safety:       apiv1connect.NewSafetyServiceClient(c, addr, options...),
 		Auth:         apiv1connect.NewAuthServiceClient(c, addr, options...),
 		User:         apiv1connect.NewUserServiceClient(c, addr, options...),
 		Contact:      apiv1connect.NewContactServiceClient(c, addr, options...),

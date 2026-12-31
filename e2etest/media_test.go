@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	apiv1 "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/stretchr/testify/require"
@@ -180,4 +181,67 @@ func TestMedia_PrivateAccess(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return connect.CodeOf(get(reader)) == connect.CodeNotFound }, 5*time.Second, 100*time.Millisecond)
 	require.NoError(t, get(owner))
+}
+
+func TestSafetyFiles(t *testing.T) {
+	ctx := t.Context()
+	agent := setupTestAgent(t)
+	owner := agent.userToken
+	target := prepareFile(t, owner, sharedv1.MediaPurpose_MEDIA_PURPOSE_MESSAGE, "text/plain", 3)
+	require.Equal(t, 200, putFile(t, target, []byte("abc")))
+	file := finishFile(t, owner, target).FileId
+	send, err := env.Message.SendMessage(ctx, WithAuth(owner, &apiv1.SendMessageRequest{ConversationId: agent.convID, ClientMessageId: time.Now().UnixNano(), Body: &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_FILE, Content: &sharedv1.MessageBody_File{File: &sharedv1.FileContent{FileId: file, Filename: "test.txt", SizeBytes: 3, MimeType: "text/plain"}}}}))
+	require.NoError(t, err)
+	id := send.Msg.MessageId
+	require.Eventually(t, func() bool {
+		_, err = env.Message.GetMessage(ctx, WithAuth(owner, &apiv1.GetMessageRequest{ConversationId: agent.convID, MessageId: id}))
+		return err == nil
+	}, 5*time.Second, 50*time.Millisecond)
+	get := func() (string, error) {
+		resp, e := env.Media.GetDownloadURL(ctx, WithAuth(agent.token, &apiv1.GetDownloadURLRequest{FileId: file}))
+		if e != nil {
+			return "", e
+		}
+		return resp.Msg.Url, nil
+	}
+	_, err = get()
+	require.Error(t, err)
+	grant := &apiv1.GrantAgentAccessRequest{ConversationId: agent.convID, MessageId: id, AgentId: agent.agentUserID, TtlSeconds: 60}
+	_, err = env.Safety.GrantAgentAccess(ctx, WithAuth(owner, grant))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	grant.IncludeAttachment = true
+	res, err := env.Safety.GrantAgentAccess(ctx, WithAuth(owner, grant))
+	require.NoError(t, err)
+	link, err := get()
+	require.NoError(t, err)
+	_, err = env.Safety.RevokeAgentAccess(ctx, WithAuth(owner, &apiv1.RevokeAgentAccessRequest{GrantId: res.Msg.Grant.GrantId}))
+	require.NoError(t, err)
+	_, err = get()
+	require.Error(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		t.Fatal("invalid signed download")
+	}
+	resp, err := storageHTTP(t).Do(req)
+	if err != nil {
+		t.Fatal("storage GET failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, 200, resp.StatusCode)
+	if dsn := os.Getenv("KERYNEX_REACTION_TEST_POSTGRES"); dsn != "" {
+		res, err = env.Safety.GrantAgentAccess(ctx, WithAuth(owner, grant))
+		require.NoError(t, err)
+		db, e := pgx.Connect(ctx, dsn)
+		if e != nil {
+			t.Fatal("test database unavailable")
+		}
+		defer func() { _ = db.Close(ctx) }()
+		_, err = db.Exec(ctx, "UPDATE agent_grants SET expires_at=now()-interval '1 second' WHERE id=$1", res.Msg.Grant.GrantId)
+		require.NoError(t, err)
+		_, err = get()
+		require.Error(t, err)
+		list, e := env.Safety.ListAgentGrants(ctx, WithAuth(owner, &apiv1.ListAgentGrantsRequest{}))
+		require.NoError(t, e)
+		require.Empty(t, list.Msg.Grants)
+	}
 }

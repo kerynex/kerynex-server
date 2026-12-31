@@ -28,6 +28,9 @@ else
         request "$site" "/api.v1.AuthService/$route" 404 "$@"
     done
 fi
+request "$site" /api.v1.MessageService/GetThreadHistory 401 \
+    -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' \
+    -d '{"conversationId":"1","threadRootId":"1"}'
 # Validation precedes authentication. An empty request would only test 400.
 probe_media() {
     request "$site" /api.v1.MediaService/PrepareUpload 401 \

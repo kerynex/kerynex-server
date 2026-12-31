@@ -65,6 +65,7 @@ func TestAgent_WebhookEcho(t *testing.T) {
 		},
 	}))
 	require.NoError(t, err)
+	shareTest(t, agent.userToken, agent.convID, sent.Msg.MessageId, agent.agentUserID, false)
 
 	// Verify webhook received the message.
 	received := agent.webhook.waitForUpdate(t, 15*time.Second, func(u *apiv1.Update) bool {

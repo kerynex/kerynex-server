@@ -107,7 +107,18 @@ func initServices(ctx context.Context, d *deps, cfg *config.ServerConfig) (*serv
 	}()
 	budgetDone := make(chan struct{})
 	go func() { defer close(budgetDone); sessionStore.RunBudgetCleanup(outboxCtx) }()
-	d.stopBackground = func() { stopOutbox(); <-outboxDone; <-cleanupDone; <-budgetDone }
+	eraseDone := make(chan struct{})
+	go func() { defer close(eraseDone); messageSvc.RunErasure(outboxCtx, d.Stores) }()
+	grantDone := make(chan struct{})
+	go func() { defer close(grantDone); messageSvc.RunGrantCleanup(outboxCtx) }()
+	d.stopBackground = func() {
+		stopOutbox()
+		<-outboxDone
+		<-cleanupDone
+		<-budgetDone
+		<-grantDone
+		<-eraseDone
+	}
 
 	return &services{
 		Auth: auth.NewService(userRepo, deviceRepo, sessionStore, codeSender, d.Pub, auth.ServiceConfig{

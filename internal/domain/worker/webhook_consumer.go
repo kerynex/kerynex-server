@@ -7,6 +7,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kerynex/kerynex-server/internal/storage"
 	"github.com/kerynex/kerynex-x/kxlog"
 	"io"
 	"net/http"
@@ -31,13 +33,14 @@ const (
 // and executes Webhook HTTP POST delivery. The request body is an
 // api.v1.Update message serialized as protojson.
 type WebhookConsumer struct {
+	pg     *pgxpool.Pool
 	client *http.Client
 	sub    *nats.Subscription
 }
 
 // NewWebhookConsumer creates a new webhook consumer.
-func NewWebhookConsumer() *WebhookConsumer {
-	return &WebhookConsumer{
+func NewWebhookConsumer(pg *pgxpool.Pool) *WebhookConsumer {
+	return &WebhookConsumer{pg: pg,
 		client: &http.Client{Timeout: webhookTimeout},
 	}
 }
@@ -112,6 +115,10 @@ func (c *WebhookConsumer) handle(msg *nats.Msg) {
 		return
 	}
 
+	if status == 0 {
+		_ = msg.Ack()
+		return
+	}
 	kxlog.Info("webhook delivered",
 		zap.Int32("agent_user_id", event.AgentUserId),
 	)
@@ -155,7 +162,26 @@ func (c *WebhookConsumer) deliver(event *natsv1.AgentPushEvent) (int16, error) {
 	// Persistent failures are retried by NATS redelivery (NAK +
 	// AckWait backoff), avoiding long in-handler sleeps that block
 	// the consumer goroutine.
-	status, err := c.doPost(event.WebhookUrl, body, now, signature)
+	attempt := func() (int16, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), webhookTimeout)
+		defer cancel()
+		envelope := event.GetSnUpdate().GetMessageEnvelope()
+		if envelope == nil {
+			envelope = event.GetNonSnUpdate().GetMessageEnvelope()
+		}
+		if envelope != nil && c.pg != nil {
+			var current bool
+			if err := c.pg.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_profiles WHERE user_id=$1 AND status=1 AND webhook_url=$2 AND secret_key=$3)", event.AgentUserId, event.WebhookUrl, event.SecretKey).Scan(&current); err != nil || !current {
+				return 0, err
+			}
+		}
+		ok, err := storage.AgentVisible(ctx, c.pg, event.AgentUserId, envelope)
+		if !ok || err != nil {
+			return 0, err
+		}
+		return c.doPost(event.WebhookUrl, body, now, signature)
+	}
+	status, err := attempt()
 	if err == nil {
 		return status, nil
 	}
@@ -163,7 +189,7 @@ func (c *WebhookConsumer) deliver(event *natsv1.AgentPushEvent) (int16, error) {
 		zap.Int32("agent_user_id", event.AgentUserId),
 		zap.Int16("status", status),
 	)
-	return c.doPost(event.WebhookUrl, body, now, signature)
+	return attempt()
 }
 
 func (c *WebhookConsumer) doPost(url string, body []byte, timestamp, signature string) (int16, error) {

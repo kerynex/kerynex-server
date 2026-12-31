@@ -83,7 +83,7 @@ func (s *Service) hydrateMessages(ctx context.Context, user int32, conv int64, m
 			ids[parent] = struct{}{}
 		}
 	}
-	if len(ids) == 0 {
+	if asAgent(ctx) || len(ids) == 0 {
 		return nil
 	}
 	var cutoff int64
@@ -107,7 +107,7 @@ func (s *Service) hydrateMessages(ctx context.Context, user int32, conv int64, m
 	if len(senders) == 0 {
 		return nil
 	}
-	rows, err := s.repo.pg.Query(ctx, "SELECT id,nickname FROM users WHERE id=ANY($1)", slices.Collect(maps.Keys(senders)))
+	rows, err := s.repo.pg.Query(ctx, "SELECT id,nickname FROM users WHERE id=ANY($1) AND NOT retired", slices.Collect(maps.Keys(senders)))
 	if err != nil {
 		return err
 	}
@@ -133,8 +133,12 @@ func (s *Service) hydrateMessages(ctx context.Context, user int32, conv int64, m
 		if p == nil || p.Body.GetType() == sharedv1.MessageType_MESSAGE_TYPE_RECALLED {
 			continue
 		}
+		name, ok := names[p.SenderId]
+		if !ok {
+			continue
+		}
 		rc.SenderId = p.SenderId
-		rc.SenderNickname = names[p.SenderId]
+		rc.SenderNickname = name
 		rc.ContentPreview = contentPreview(p.Body)
 	}
 	return nil

@@ -73,6 +73,8 @@ curl -fsS http://localhost:8444/healthz
 
 ## Email and files
 
+See [account deletion, reports and access controls](docs/SAFETY.md) (Chinese) for the migration checklist, moderation commands and retention limits.
+
 Choose SMTP with mandatory TLS or SES for email delivery. Use signed direct uploads with OSS, MinIO or S3. Upgrade clients and server together. See the [configuration and retention guide](docs/MAIL_MEDIA.md) in Chinese.
 
 ## Protocols and integration tests
