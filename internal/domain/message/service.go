@@ -5,16 +5,17 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"github.com/kerynex/kerynex-x/kxlog"
 	"slices"
 	"time"
 
 	kxerr "github.com/kerynex/kerynex-proto/errors"
+	apiv1 "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/kerynex/kerynex-server/internal/config"
 	"github.com/kerynex/kerynex-server/internal/infra"
 	natsv1 "github.com/kerynex/kerynex-server/pkg/proto/interservice/nats/v1"
 	"github.com/kerynex/kerynex-x/adaptivecard/validate"
+	"github.com/kerynex/kerynex-x/kxlog"
 	"go.uber.org/zap"
 )
 
@@ -100,41 +101,70 @@ func authorizeContent(body *sharedv1.MessageBody, allowStream bool) error {
 	return kxerr.ErrInvalidMessageType
 }
 
-func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessageParams) (int64, int64, error) {
+func (c sendClaim) receipt() *apiv1.SendMessageResponse {
+	res := &apiv1.SendMessageResponse{MessageId: c.messageID, CreatedAt: c.createdAt}
+	if c.rootID > 0 {
+		res.ThreadRootId = &c.rootID
+	}
+	return res
+}
+
+func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessageParams) (*apiv1.SendMessageResponse, error) {
 	if err := authorizeContent(req.Body, req.AgentSend); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 
 	// Membership check.
 	ok, err := s.repo.CanSend(ctx, req.ConversationID, userID)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	if !ok {
-		return 0, 0, kxerr.ErrNotConversationMember
+		return nil, kxerr.ErrNotConversationMember
 	}
 
 	ids := attachmentIDs(req.Body)
 	if len(ids) > 0 {
 		if err := s.repo.checkFiles(ctx, userID, ids); err != nil {
-			return 0, 0, err
+			return nil, err
 		}
 	}
 	claim, err := s.repo.claimSend(ctx, userID, req.ConversationID, req.ClientMessageID)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	if claim.messageID > 0 {
-		return claim.messageID, claim.createdAt, nil
+		return claim.receipt(), nil
 	}
 	defer func() {
 		if err := s.repo.finishSend(ctx, claim); err != nil {
 			kxlog.Warn("finalize send reservation", zap.Error(err))
 		}
 	}()
+	var parent *sharedv1.ReplyContext
+	if req.ReplyToMessageID != nil {
+		target, err := s.repo.visibleMessage(ctx, userID, req.ConversationID, *req.ReplyToMessageID)
+		if err != nil {
+			return nil, err
+		}
+		if target == nil {
+			return nil, kxerr.ErrMessageNotFound
+		}
+		if target.Body.GetType() == sharedv1.MessageType_MESSAGE_TYPE_RECALLED {
+			return nil, kxerr.ErrMessageAlreadyRecalled
+		}
+		parent = &sharedv1.ReplyContext{MessageId: target.MessageId}
+		claim.rootID = target.GetThreadRootId()
+		if claim.rootID == 0 {
+			if target.ReplyTo != nil {
+				return nil, fmt.Errorf("reply has no thread root: migration incomplete")
+			}
+			claim.rootID = target.MessageId
+		}
+	}
 	msgID, err := s.repo.AllocateMessageID(ctx, req.ConversationID)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 
 	now := time.Now().UnixMilli()
@@ -144,22 +174,17 @@ func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessag
 		SenderId:        userID,
 		CreatedAt:       now,
 		Body:            req.Body,
+		ReplyTo:         parent,
 		Metadata:        map[string]string{},
 		ClientMessageId: req.ClientMessageID,
 	}
 
-	if req.ReplyToMessageID != nil {
-		rc, rcErr := s.buildReplyContext(ctx, req.ConversationID, *req.ReplyToMessageID)
-		if rcErr != nil {
-			kxlog.Warn("build reply context", zap.Error(rcErr))
-			rc = &sharedv1.ReplyContext{MessageId: *req.ReplyToMessageID}
-		}
-		env.ReplyTo = rc
+	if parent != nil {
+		env.ThreadRootId = &claim.rootID
 	}
-
 	if len(ids) > 0 {
 		if err := s.repo.linkFiles(ctx, userID, req.ConversationID, msgID, ids); err != nil {
-			return 0, 0, err
+			return nil, err
 		}
 	}
 	// Publish to NATS for Sync to persist and fan out.
@@ -176,11 +201,11 @@ func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessag
 	)
 
 	if err := s.pub.PublishMessage(ctx, req.ConversationID, event); err != nil {
-		return 0, 0, fmt.Errorf("publish message event: %w", err)
+		return nil, fmt.Errorf("publish message event: %w", err)
 	}
 
 	claim.messageID, claim.createdAt = msgID, now
-	return msgID, now, nil
+	return claim.receipt(), nil
 }
 
 // SendMessageParams holds the parameters for SendMessage.
@@ -376,7 +401,7 @@ func (s *Service) GetMessage(ctx context.Context, userID int32, conversationID, 
 		}
 	}
 
-	if err := s.hydrateReactions(ctx, userID, conversationID, []*sharedv1.MessageEnvelope{msg}); err != nil {
+	if err := s.hydrateMessages(ctx, userID, conversationID, []*sharedv1.MessageEnvelope{msg}); err != nil {
 		return nil, err
 	}
 	return msg, nil
@@ -402,7 +427,7 @@ func (s *Service) GetMessageHistory(ctx context.Context, userID int32, conversat
 	if hasMore {
 		messages = messages[:limit]
 	}
-	if err := s.hydrateReactions(ctx, userID, conversationID, messages); err != nil {
+	if err := s.hydrateMessages(ctx, userID, conversationID, messages); err != nil {
 		return nil, false, err
 	}
 	return messages, hasMore, nil
@@ -543,20 +568,6 @@ func (s *Service) AnswerCardAction(ctx context.Context, agentUserID int32, conve
 	return nil
 }
 
-func (s *Service) buildReplyContext(ctx context.Context, conversationID, messageID int64) (*sharedv1.ReplyContext, error) {
-	msg, err := s.repo.GetMessage(ctx, conversationID, messageID)
-	if err != nil || msg == nil {
-		return &sharedv1.ReplyContext{MessageId: messageID}, err
-	}
-	nickname, _ := s.repo.GetUserNickname(ctx, msg.SenderId)
-	return &sharedv1.ReplyContext{
-		MessageId:      messageID,
-		SenderId:       msg.SenderId,
-		SenderNickname: nickname,
-		ContentPreview: contentPreview(msg.Body),
-	}, nil
-}
-
 func contentPreview(body *sharedv1.MessageBody) string {
 	if body == nil {
 		return ""
@@ -576,7 +587,7 @@ func contentPreview(body *sharedv1.MessageBody) string {
 	case *sharedv1.MessageBody_Video:
 		return "[video]"
 	case *sharedv1.MessageBody_File:
-		return c.File.Filename
+		text = c.File.Filename
 	case *sharedv1.MessageBody_Card:
 		ft := c.Card.FallbackText
 		if ft == "" {

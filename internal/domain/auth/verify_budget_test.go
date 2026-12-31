@@ -46,7 +46,7 @@ func budgetPool(t *testing.T) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 	v, err := postgres.Migrate(ctx, pool)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), v)
+	require.Positive(t, v)
 	return pool
 }
 

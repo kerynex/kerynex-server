@@ -55,6 +55,14 @@ func (s *SyncService) GetDifference(ctx context.Context, userID int32, afterSN i
 	if err := filterGroupReplay(ctx, s.pool, userID, updates); err != nil {
 		return nil, 0, false, false, err
 	}
+	// A reply without a root cannot be placed correctly by a reconnecting
+	// client. Use the existing full-sync signal to reload canonical history.
+	for _, u := range updates {
+		m := u.GetMessageEnvelope()
+		if m.GetReplyTo() != nil && m.GetThreadRootId() == 0 {
+			return nil, currentSN, false, true, nil
+		}
+	}
 	newSN := afterSN
 	if len(updates) > 0 {
 		newSN = updates[len(updates)-1].Sn

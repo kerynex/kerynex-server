@@ -5,11 +5,11 @@ import (
 	"github.com/kerynex/kerynex-x/kxlog"
 	"time"
 
+	kxerr "github.com/kerynex/kerynex-proto/errors"
+	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/kerynex/kerynex-server/internal/infra"
 	"github.com/kerynex/kerynex-server/internal/model"
 	natsv1 "github.com/kerynex/kerynex-server/pkg/proto/interservice/nats/v1"
-	kxerr "github.com/kerynex/kerynex-proto/errors"
-	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"go.uber.org/zap"
 )
 
@@ -131,7 +131,7 @@ func (s *Service) UpdateAction(ctx context.Context, userID int32, conversationID
 }
 
 func (s *Service) MarkAsRead(ctx context.Context, userID int32, conversationID, upToMessageID int64) error {
-	updated, err := s.convs.UpdateLastRead(ctx, conversationID, userID, upToMessageID)
+	position, updated, err := s.convs.UpdateLastRead(ctx, conversationID, userID, upToMessageID)
 	if err != nil {
 		return err
 	}
@@ -148,12 +148,19 @@ func (s *Service) MarkAsRead(ctx context.Context, userID int32, conversationID, 
 		if err := s.convs.EnsureMember(ctx, conversationID, userID); err != nil {
 			return err
 		}
-		if _, err := s.convs.UpdateLastRead(ctx, conversationID, userID, upToMessageID); err != nil {
+		position, updated, err = s.convs.UpdateLastRead(ctx, conversationID, userID, upToMessageID)
+		if err != nil {
 			return err
 		}
 	}
 
-	// Publish ReadReceiptEvent for multi-device sync.
+	if !updated {
+		return kxerr.ErrNotConversationMember
+	}
+	if position == 0 {
+		return nil
+	}
+	// Publish the committed watermark, even on an out-of-order retry.
 	update := &natsv1.UpdateEvent{
 		UserId: userID,
 		Update: &sharedv1.SnUpdate{
@@ -161,7 +168,7 @@ func (s *Service) MarkAsRead(ctx context.Context, userID int32, conversationID, 
 				ReadReceipt: &sharedv1.ReadReceiptEvent{
 					ConversationId:    conversationID,
 					ReaderUserId:      userID,
-					LastReadMessageId: upToMessageID,
+					LastReadMessageId: position,
 					ReadAt:            time.Now().UnixMilli(),
 				},
 			},

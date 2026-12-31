@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	natsv1 "github.com/kerynex/kerynex-server/pkg/proto/interservice/nats/v1"
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
+	natsv1 "github.com/kerynex/kerynex-server/pkg/proto/interservice/nats/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,6 +44,28 @@ func TestBuildFCMMessage_TextMessage(t *testing.T) {
 	require.Equal(t, "42", message.Data["conversation_id"])
 	require.Equal(t, "Alice", message.Data["sender_name"])
 	require.Equal(t, "hello", message.Data["message"])
+	require.NotContains(t, message.Data, "thread_root_id")
+
+	env := event.Update.GetMessageEnvelope()
+	rootID := int64(9007199254740993)
+	env.MessageId = rootID + 1
+	env.ThreadRootId = &rootID
+	message, err = buildFCMMessage(event, "io.github.kerynex.android", 100)
+	require.NoError(t, err)
+	require.Equal(t, "message", message.Data["type"])
+	require.Equal(t, "9007199254740993", message.Data["thread_root_id"])
+	require.Equal(t, "9007199254740994", message.Data["message_id"])
+
+	env.Body = &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_RECALLED}
+	for _, suppressed := range []bool{false, true} {
+		event.NotificationSuppressed = suppressed
+		message, err = buildFCMMessage(event, "io.github.kerynex.android", 100)
+		require.NoError(t, err)
+		require.Equal(t, "remove_message", message.Data["type"])
+		require.Equal(t, "9007199254740993", message.Data["thread_root_id"])
+		require.NotContains(t, message.Data, "message")
+		require.NotContains(t, message.Data, "sender_name")
+	}
 }
 
 func TestBuildFCMMessage_SuppressedIsDataOnlySync(t *testing.T) {

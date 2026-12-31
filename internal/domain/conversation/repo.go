@@ -18,7 +18,7 @@ type Repository interface {
 	FindByID(ctx context.Context, conversationID int64, userID int32) (*model.UserConversationView, error)
 	ListByUser(ctx context.Context, userID int32, beforeTime *int64, limit int) ([]*model.UserConversationView, error)
 	UpdateAction(ctx context.Context, conversationID int64, userID int32, isMuted *bool, isDeleted *bool, maxDeletedMsgID *int64) error
-	UpdateLastRead(ctx context.Context, conversationID int64, userID int32, upToMessageID int64) (updated bool, err error)
+	UpdateLastRead(ctx context.Context, conversationID int64, userID int32, upToMessageID int64) (position int64, found bool, err error)
 	// CheckAccess verifies the user has a valid relationship for this conversation
 	// (contact for PRIVATE, group member for GROUP), independent of user_conversations existence.
 	CheckAccess(ctx context.Context, conversationID int64, userID int32) (bool, error)
@@ -127,14 +127,20 @@ func (r *PGRepo) UpdateAction(ctx context.Context, conversationID int64, userID 
 	return err
 }
 
-func (r *PGRepo) UpdateLastRead(ctx context.Context, conversationID int64, userID int32, upToMessageID int64) (bool, error) {
-	q := `UPDATE user_conversations SET last_read_message_id = GREATEST(last_read_message_id, $3)
-		WHERE conversation_id = $1 AND user_id = $2`
-	tag, err := r.pool.Exec(ctx, q, conversationID, userID, upToMessageID)
-	if err != nil {
-		return false, err
+func (r *PGRepo) UpdateLastRead(ctx context.Context, conversationID int64, userID int32, upToMessageID int64) (int64, bool, error) {
+	// An old device must never publish an earlier receipt, and a future
+	// position must not mark messages that have not arrived yet.
+	q := `UPDATE user_conversations cm SET last_read_message_id =
+        GREATEST(cm.last_read_message_id,LEAST(c.last_message_id,$3))
+        FROM conversations c WHERE cm.conversation_id=$1 AND cm.user_id=$2
+        AND c.id=cm.conversation_id AND ` + visibleConversation + `
+        RETURNING cm.last_read_message_id`
+	var position int64
+	err := r.pool.QueryRow(ctx, q, conversationID, userID, upToMessageID).Scan(&position)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	return position, err == nil, err
 }
 
 // CheckAccess verifies the user has a valid relationship for this conversation,

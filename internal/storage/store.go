@@ -16,6 +16,7 @@ import (
 // the extra visible row used for pagination.
 type Window struct {
 	After, Through int64
+	ThreadRootID   int64 // Zero selects the full conversation.
 	Forward        bool
 	Limit          int
 }
@@ -24,6 +25,7 @@ type Messages interface {
 	UpsertMessage(context.Context, *sharedv1.MessageEnvelope) error
 	GetMessage(ctx context.Context, conversationID, messageID int64) (*sharedv1.MessageEnvelope, error)
 	History(ctx context.Context, userID int32, conversationID int64, w Window) ([]*sharedv1.MessageEnvelope, error)
+	VisibleByIDs(ctx context.Context, userID int32, conversationID int64, ids []int64) (map[int64]*sharedv1.MessageEnvelope, error)
 	DeleteUserMessages(ctx context.Context, userID int32, conversationID int64, ids []int64) (int32, error)
 }
 

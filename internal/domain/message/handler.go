@@ -42,14 +42,11 @@ func (h *Handler) SendMessage(ctx context.Context, req *connect.Request[apiv1.Se
 	if req.Msg.ReplyToMessageId != nil {
 		params.ReplyToMessageID = req.Msg.ReplyToMessageId
 	}
-	msgID, createdAt, err := h.svc.SendMessage(ctx, id.UserID, params)
+	receipt, err := h.svc.SendMessage(ctx, id.UserID, params)
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
-	return connect.NewResponse(&apiv1.SendMessageResponse{
-		MessageId: msgID,
-		CreatedAt: createdAt,
-	}), nil
+	return connect.NewResponse(receipt), nil
 }
 
 func (h *Handler) EditMessage(ctx context.Context, req *connect.Request[apiv1.EditMessageRequest]) (*connect.Response[apiv1.EditMessageResponse], error) {
@@ -101,29 +98,10 @@ func (h *Handler) GetMessageHistory(ctx context.Context, req *connect.Request[ap
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
-	// Collect unique sender IDs for related_users.
-	seen := make(map[int32]struct{})
-	for _, m := range messages {
-		if m.SenderId != 0 {
-			seen[m.SenderId] = struct{}{}
-		}
-		if m.ReplyTo != nil && m.ReplyTo.SenderId != 0 {
-			seen[m.ReplyTo.SenderId] = struct{}{}
-		}
-	}
-	senderIDs := make([]int32, 0, len(seen))
-	for uid := range seen {
-		senderIDs = append(senderIDs, uid)
-	}
-	var relatedUsers []*sharedv1.UserInfo
-	if len(senderIDs) > 0 {
-		relatedUsers, _ = h.users.BatchGetUserInfoProto(ctx, senderIDs)
-	}
-
 	return connect.NewResponse(&apiv1.GetMessageHistoryResponse{
 		Messages:     messages,
 		HasMore:      hasMore,
-		RelatedUsers: relatedUsers,
+		RelatedUsers: h.relatedUsers(ctx, messages),
 	}), nil
 }
 
@@ -170,4 +148,41 @@ func (h *Handler) AnswerCardAction(ctx context.Context, req *connect.Request[api
 		return nil, kxerr.ToConnect(err)
 	}
 	return connect.NewResponse(&apiv1.AnswerCardActionResponse{}), nil
+}
+
+func (h *Handler) relatedUsers(ctx context.Context, messages []*sharedv1.MessageEnvelope) []*sharedv1.UserInfo {
+	// Collect unique sender IDs for related_users.
+	seen := make(map[int32]struct{})
+	for _, m := range messages {
+		if m.SenderId != 0 {
+			seen[m.SenderId] = struct{}{}
+		}
+		if m.ReplyTo != nil && m.ReplyTo.SenderId != 0 {
+			seen[m.ReplyTo.SenderId] = struct{}{}
+		}
+	}
+	senderIDs := make([]int32, 0, len(seen))
+	for uid := range seen {
+		senderIDs = append(senderIDs, uid)
+	}
+	var relatedUsers []*sharedv1.UserInfo
+	if len(senderIDs) > 0 {
+		relatedUsers, _ = h.users.BatchGetUserInfoProto(ctx, senderIDs)
+	}
+
+	return relatedUsers
+}
+
+func (h *Handler) GetThreadHistory(ctx context.Context, req *connect.Request[apiv1.GetThreadHistoryRequest]) (*connect.Response[apiv1.GetThreadHistoryResponse], error) {
+	id := middleware.MustFromContext(ctx)
+	page, err := h.svc.GetThreadHistory(ctx, id.UserID, req.Msg)
+	if err != nil {
+		return nil, kxerr.ToConnect(err)
+	}
+	messages := page.Replies
+	if page.Root != nil {
+		messages = append(messages, page.Root)
+	}
+	page.RelatedUsers = h.relatedUsers(ctx, messages)
+	return connect.NewResponse(page), nil
 }

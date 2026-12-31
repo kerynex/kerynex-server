@@ -42,7 +42,7 @@ func TestPublicRPCPolicy(t *testing.T) {
 		{"Group", "both", "LeaveGroup GetGroupInfo ListGroups"},
 		{"Media", "both", "PrepareUpload CompleteUpload GetDownloadURL"},
 		{"Message", "agent", "PushStreamDelta EndStream ErrorStream AnswerCardAction"},
-		{"Message", "both", "SetMessageReaction RemoveMessageReaction ListMessageReactors SendMessage EditMessage DeleteMessages DeleteHistory RecallMessage GetMessage GetMessageHistory SubmitCardAction"},
+		{"Message", "both", "SetMessageReaction RemoveMessageReaction ListMessageReactors SendMessage EditMessage DeleteMessages DeleteHistory RecallMessage GetMessage GetMessageHistory GetThreadHistory SubmitCardAction"},
 		{"Push", "user", "RegisterToken UnregisterToken"},
 		{"Sync", "user", "GetDifference GetCurrentState"},
 	}

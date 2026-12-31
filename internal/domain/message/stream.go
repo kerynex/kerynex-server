@@ -126,6 +126,7 @@ func (s *StreamService) PushDelta(ctx context.Context, agentUserID int32, conver
 		UpdatedAt:       proto.Int64(time.Now().UnixMilli()),
 		ClientMessageId: start.ClientMessageId,
 		ReplyTo:         start.ReplyTo,
+		ThreadRootId:    start.ThreadRootId,
 		Metadata:        start.Metadata,
 		Body: &sharedv1.MessageBody{
 			Type: sharedv1.MessageType_MESSAGE_TYPE_STREAM,
@@ -203,6 +204,7 @@ func (s *StreamService) ErrorStream(ctx context.Context, agentUserID int32, conv
 		UpdatedAt:       proto.Int64(time.Now().UnixMilli()),
 		ClientMessageId: start.ClientMessageId,
 		ReplyTo:         start.ReplyTo,
+		ThreadRootId:    start.ThreadRootId,
 		Metadata:        start.Metadata,
 		Body: &sharedv1.MessageBody{
 			Type: sharedv1.MessageType_MESSAGE_TYPE_STREAM,
@@ -248,6 +250,7 @@ func (s *StreamService) endStream(ctx context.Context, agentUserID int32, conver
 		UpdatedAt:       proto.Int64(time.Now().UnixMilli()),
 		ClientMessageId: start.ClientMessageId,
 		ReplyTo:         start.ReplyTo,
+		ThreadRootId:    start.ThreadRootId,
 		Metadata:        start.Metadata,
 		Body: &sharedv1.MessageBody{
 			Type: sharedv1.MessageType_MESSAGE_TYPE_STREAM,
