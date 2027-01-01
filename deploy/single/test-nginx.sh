@@ -10,6 +10,12 @@ site=im.example.org
 placeholder=/etc/nginx/conf.d/zz-kerynex-tls.conf
 KERYNEX_RUSTFS=1 ./render.sh "$tmp/conf" "$site"
 grep -Fq "GetThreadHistory" "$tmp/conf/nginx.conf"
+for method in FindSources ListRevisions ListMemories SetMemory ReadTaskMemory; do
+    grep -F 'WorkspaceService' "$tmp/conf/nginx.conf" | grep -Fq "$method"
+done
+# Browsing the workspace must never exhaust the shared message send budget.
+grep -F -A1 'WorkspaceService/' "$tmp/conf/nginx.conf" | grep -Fq 'limit_req zone=kerynex_workspace '
+grep -F -A1 'MessageService/SendMessage ' "$tmp/conf/nginx.conf" | grep -Fq 'limit_req zone=kerynex_send '
 for method in CreateTask GetTask ListTasks UpdateTask; do
     grep -F 'TaskService' "$tmp/conf/nginx.conf" | grep -Fq "$method"
 done
@@ -46,7 +52,7 @@ reject "$(cat "$tmp/live")
 # configuration file /etc/nginx/conf.d/another.conf:
 server_name $site;"
 zones=$(grep -Eo 'zone=kerynex_[a-z_]+:' "$tmp/conf/nginx.conf" | cut -d= -f2 | tr -d : | sort -u)
-for required in kerynex_verify kerynex_confirm kerynex_large; do grep -Fxq "$required" <<<"$zones"; done
+for required in kerynex_verify kerynex_confirm kerynex_large kerynex_workspace; do grep -Fxq "$required" <<<"$zones"; done
 for zone in $zones; do
     reject "limit_req_zone \$remote_addr zone=$zone:128k rate=1r/s;"
 done
