@@ -186,7 +186,7 @@ def run(work, message, update, codec):
         counts = re.findall(r"^RPC (/api\.v1\.\w+/\w+) (\d+)$", result.stdout, re.M)
         for path, calls in counts:
             print(f"RPC {codec} {path} {calls}")
-        report(result, ["TestTaskApproval", "TestWebErasure", "TestSafetyFiles", "TestAgentAttachmentScope", "TestSafety", "TestThreadHistory", "TestThreadReadPosition", "TestAgent_SelfConfiguration", "TestMessageContentPolicy", "TestGroupSenderDedup", "TestGroupFormerMember", "TestConcurrentGroupExit", "TestGroupLeaveDuringStream", "TestMedia_PrivateAccess"], SKIPS)
+        report(result, ["TestTaskApproval", "TestWebErasure", "TestPrivateAppeal", "TestSafetyFiles", "TestAgentAttachmentScope", "TestSafety", "TestThreadHistory", "TestThreadReadPosition", "TestAgent_SelfConfiguration", "TestMessageContentPolicy", "TestGroupSenderDedup", "TestGroupFormerMember", "TestConcurrentGroupExit", "TestGroupLeaveDuringStream", "TestMedia_PrivateAccess"], SKIPS)
         if not counts or any(calls == "0" for _, calls in counts):
             raise RuntimeError("A public RPC has no decoded response")
     finally:

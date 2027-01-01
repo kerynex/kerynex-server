@@ -78,7 +78,8 @@ func (h Safety) submit(ctx context.Context, conv, mid int64, reason, detail stri
 	if used >= 20 {
 		return nil, kxerr.ErrSafetyLimit
 	}
-	a, err := receipt(tx.QueryRow(ctx, "INSERT INTO safety_cases(reporter,subject_id,conversation_id,message_id,reason,detail) VALUES ($1,$2,$3,$4,$5,$6) RETURNING "+receiptFields, uid, subject, conv, mid, reason, detail))
+	a, err := receipt(tx.QueryRow(ctx, `INSERT INTO safety_cases(reporter,subject_id,conversation_id,message_id,reason,detail,restriction_case_id)
+ VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $5='support' THEN (SELECT case_id FROM sending_restrictions WHERE user_id=$1) END) RETURNING `+receiptFields, uid, subject, conv, mid, reason, detail))
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,9 @@ func (h Safety) ContactSupport(ctx context.Context, r *connect.Request[api.Conta
 	return connect.NewResponse(&api.ContactSupportResponse{Receipt: a}), nil
 }
 func (h Safety) ListCases(ctx context.Context, r *connect.Request[api.ListCasesRequest]) (*connect.Response[api.ListCasesResponse], error) {
-	rows, err := h.Messages.repo.pg.Query(ctx, "SELECT "+receiptFields+" FROM safety_cases WHERE reporter=$1 AND ($2::bigint=0 OR id<$2) ORDER BY id DESC LIMIT 50", middleware.MustFromContext(ctx).UserID, r.Msg.BeforeId)
+	// Web support also covers compromised accounts. Only the receipt holder
+	// may read those replies, even if a linked account still has live sessions.
+	rows, err := h.Messages.repo.pg.Query(ctx, "SELECT "+receiptFields+" FROM safety_cases WHERE reporter=$1 AND reason<>'web_support' AND ($2::bigint=0 OR id<$2) ORDER BY id DESC LIMIT 50", middleware.MustFromContext(ctx).UserID, r.Msg.BeforeId)
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}

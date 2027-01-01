@@ -77,9 +77,9 @@ func (s *Service) verifyHelp(ctx context.Context, prefix, token, code string) (i
 	return int32(id), fields, nil
 }
 
-func (s *Service) VerifyHelp(ctx context.Context, token, code string) (int32, error) {
-	id, _, err := s.verifyHelp(ctx, supportPrefix, token, code)
-	return id, err
+func (s *Service) VerifyHelp(ctx context.Context, token, code string) (int32, string, error) {
+	id, fields, err := s.verifyHelp(ctx, supportPrefix, token, code)
+	return id, fields["identity"], err
 }
 
 func (s *Service) DeleteByEmail(ctx context.Context, token, code string) error {
