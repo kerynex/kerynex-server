@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -47,6 +46,14 @@ const taskGrant = `SELECT g.owner_id,g.agent_id,g.conversation_id,g.message_id,
  WHERE t.id=g.conversation_id AND t.status=1 AND x.user_id=g.agent_id AND y.user_id=g.owner_id))
  FOR SHARE OF g`
 
+// Use the grant issuer's clock even when requests land on different API hosts.
+// Read it after acquiring locks, not at transaction start.
+func taskTime(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var now int64
+	err := tx.QueryRow(ctx, "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint").Scan(&now)
+	return now, err
+}
+
 func taskPermission(ctx context.Context, tx pgx.Tx, id int64, uid int32) (*api.TaskSnapshot, error) {
 	t := &api.TaskSnapshot{TaskId: id, Run: 1, State: taskQueued}
 	err := tx.QueryRow(ctx, taskGrant, id, uid).Scan(&t.OwnerId, &t.AgentId, &t.ConversationId, &t.MessageId, &t.ExpiresAt)
@@ -75,11 +82,23 @@ func (h Tasks) CreateTask(ctx context.Context, r *connect.Request[api.CreateTask
 	uid := middleware.MustFromContext(ctx).UserID
 	var result api.CreateTaskResponse
 	err := pgx.BeginFunc(ctx, h.Messages.repo.pg, func(tx pgx.Tx) error {
+		// Account retirement holds the user row before removing grants and tasks.
+		var owner int32
+		err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id=$1 AND NOT retired FOR KEY SHARE", uid).Scan(&owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return kxerr.ErrGrantDenied
+		}
+		if err != nil {
+			return err
+		}
 		t, err := taskPermission(ctx, tx, r.Msg.GrantId, uid)
 		if err != nil {
 			return err
 		}
-		now := time.Now().UnixMilli()
+		now, err := taskTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		if t == nil || t.OwnerId != uid || t.ExpiresAt <= now {
 			return kxerr.ErrGrantDenied
 		}
@@ -125,7 +144,10 @@ func loadTask(ctx context.Context, tx pgx.Tx, id int64, uid int32) (*api.TaskSna
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UnixMilli()
+	now, err := taskTime(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	if uid == t.AgentId && (g == nil || g.ExpiresAt <= now) {
 		return nil, kxerr.ErrGrantDenied
 	}
@@ -181,22 +203,35 @@ func (h Tasks) ListTasks(ctx context.Context, r *connect.Request[api.ListTasksRe
 	q := r.Msg
 	var out api.ListTasksResponse
 	err := pgx.BeginFunc(ctx, h.Messages.repo.pg, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id FROM agent_tasks t WHERE (owner_id=$1 OR (agent_id=$1 AND EXISTS(SELECT 1 FROM agent_grants WHERE id=t.id AND expires_at>now())))
+		rows, err := tx.Query(ctx, `SELECT id, CASE WHEN NOT active AND owner_id=$1 THEN snapshot END FROM agent_tasks t WHERE (owner_id=$1 OR (agent_id=$1 AND EXISTS(SELECT 1 FROM agent_grants WHERE id=t.id AND expires_at>now())))
  AND ($2::bigint=0 OR id<$2) AND ($3::bigint=0 OR conversation_id=$3) AND (NOT $4 OR active)
  ORDER BY id DESC LIMIT 51`, uid, q.BeforeId, q.ConversationId, q.ActiveOnly)
 		if err != nil {
 			return err
 		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		// Owner history is already final. Avoid locking and reading each row again.
+		type listed struct {
+			ID       int64
+			Snapshot []byte
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowToStructByPos[listed])
 		if err != nil {
 			return err
 		}
 		if len(ids) > 50 {
-			out.NextBeforeId = ids[49]
+			out.NextBeforeId = ids[49].ID
 			ids = ids[:50]
 		}
-		for _, id := range ids {
-			t, err := loadTask(ctx, tx, id, uid)
+		for _, row := range ids {
+			if row.Snapshot != nil {
+				t := new(api.TaskSnapshot)
+				if err := proto.Unmarshal(row.Snapshot, t); err != nil {
+					return err
+				}
+				out.Tasks = append(out.Tasks, t)
+				continue
+			}
+			t, err := loadTask(ctx, tx, row.ID, uid)
 			if errors.Is(err, kxerr.ErrGrantDenied) {
 				continue
 			}
@@ -253,7 +288,10 @@ func (h Tasks) UpdateTask(ctx context.Context, r *connect.Request[api.UpdateTask
 		if err != nil {
 			return err
 		}
-		now := time.Now().UnixMilli()
+		now, err := taskTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		if g == nil || now >= g.ExpiresAt {
 			return kxerr.ErrGrantDenied
 		}
@@ -268,7 +306,13 @@ func (h Tasks) UpdateTask(ctx context.Context, r *connect.Request[api.UpdateTask
 			// The sandbox is transactional. An ambiguous client response is reconciled
 			// by reading the snapshot, never by invoking a second publishing tool.
 			t.ResultId = fmt.Sprintf("sandbox-%d-%d", t.TaskId, t.Run)
-			_, err = tx.Exec(ctx, `INSERT INTO sandbox_posts(task_id,run,result_id,target,content) VALUES($1,$2,$3,$4,$5)`, t.TaskId, t.Run, t.ResultId, t.Proposal.Target, t.Proposal.Content)
+			tag, err := tx.Exec(ctx, `INSERT INTO sandbox_posts(task_id,run,result_id,target,content)
+ SELECT $1,$2,$3,$4,$5 WHERE extract(epoch FROM clock_timestamp())*1000 < $6::bigint`, t.TaskId, t.Run, t.ResultId, t.Proposal.Target, t.Proposal.Content, t.ExpiresAt)
+			if err == nil && tag.RowsAffected() == 0 {
+				t.State = taskExpired
+				t.ResultId = ""
+				return appendTask(ctx, tx, t, 0, t.ExpiresAt)
+			}
 			if err != nil {
 				return err
 			}

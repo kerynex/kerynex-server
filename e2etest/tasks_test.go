@@ -4,10 +4,12 @@ package e2etest
 
 import (
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	api "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	shared "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/stretchr/testify/require"
@@ -112,8 +114,24 @@ func TestTaskApproval(t *testing.T) {
 	apply(bot, command(api.TaskAction_TASK_ACTION_PUBLISH), false)
 	require.Equal(t, task.State == api.TaskState_TASK_STATE_SUCCEEDED, task.ResultId != "")
 
-	// Replacing the grant cannot authorize a second delivery from the old snapshot.
-	for _, terminal := range []api.TaskState{api.TaskState_TASK_STATE_REJECTED, api.TaskState_TASK_STATE_EXPIRED, api.TaskState_TASK_STATE_REVOKED} {
+	// Inspect the target independently of the task state in the isolated suite.
+	checkDelivery := func(want int, receipt string) {
+		t.Helper()
+		dsn := os.Getenv("KERYNEX_REACTION_TEST_POSTGRES")
+		if dsn == "" {
+			return
+		}
+		conn, err := pgx.Connect(ctx, dsn)
+		require.NoError(t, err)
+		defer func() { _ = conn.Close(ctx) }()
+		var count int
+		var result string
+		require.NoError(t, conn.QueryRow(ctx, "SELECT count(*),coalesce(max(result_id),'') FROM sandbox_posts WHERE task_id=$1", grant).Scan(&count, &result))
+		require.Equal(t, want, count)
+		require.Equal(t, receipt, result)
+	}
+	// Exercise each terminal path even if cancellation wins the race above.
+	for _, terminal := range []api.TaskState{api.TaskState_TASK_STATE_SUCCEEDED, api.TaskState_TASK_STATE_CANCELLED, api.TaskState_TASK_STATE_REJECTED, api.TaskState_TASK_STATE_EXPIRED, api.TaskState_TASK_STATE_REVOKED} {
 		g, err := env.Safety.GrantAgentAccess(ctx, WithAuth(owner, &api.GrantAgentAccessRequest{
 			ConversationId: conv, MessageId: mid, AgentId: aid, TtlSeconds: 3600,
 		}))
@@ -130,6 +148,15 @@ func TestTaskApproval(t *testing.T) {
 		}
 		apply(bot, draft, true)
 		switch terminal {
+		case api.TaskState_TASK_STATE_SUCCEEDED:
+			apply(owner, command(api.TaskAction_TASK_ACTION_APPROVE), true)
+			oldPublish := command(api.TaskAction_TASK_ACTION_PUBLISH)
+			race([2]string{bot, bot}, [2]api.TaskAction{api.TaskAction_TASK_ACTION_PUBLISH, api.TaskAction_TASK_ACTION_PUBLISH})
+			apply(bot, oldPublish, false)
+			require.NotEmpty(t, task.ResultId)
+		case api.TaskState_TASK_STATE_CANCELLED:
+			apply(owner, command(api.TaskAction_TASK_ACTION_CANCEL), true)
+			apply(bot, command(api.TaskAction_TASK_ACTION_PUBLISH), false)
 		case api.TaskState_TASK_STATE_REJECTED:
 			apply(owner, command(api.TaskAction_TASK_ACTION_REJECT), true)
 			apply(bot, command(api.TaskAction_TASK_ACTION_PUBLISH), false)
@@ -146,6 +173,15 @@ func TestTaskApproval(t *testing.T) {
 		got, err := env.Tasks.GetTask(ctx, WithAuth(owner, &api.GetTaskRequest{TaskId: grant}))
 		require.NoError(t, err)
 		require.Equal(t, terminal, got.Msg.Task.State)
-		require.Empty(t, got.Msg.Task.ResultId)
+		if terminal == api.TaskState_TASK_STATE_SUCCEEDED {
+			checkDelivery(1, got.Msg.Task.ResultId)
+		} else {
+			require.Empty(t, got.Msg.Task.ResultId)
+			checkDelivery(0, "")
+		}
+		history, err := env.Tasks.ListTasks(ctx, WithAuth(owner, &api.ListTasksRequest{ConversationId: conv}))
+		require.NoError(t, err)
+		require.NotEmpty(t, history.Msg.Tasks)
+		require.Equal(t, terminal, history.Msg.Tasks[0].State)
 	}
 }

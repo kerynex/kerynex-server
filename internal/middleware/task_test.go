@@ -17,11 +17,19 @@ func TestTaskPayload(t *testing.T) {
 	require.Error(t, protovalidate.Validate(q))
 	q.Action = api.TaskAction_TASK_ACTION_PROPOSE
 	require.NoError(t, protovalidate.Validate(q))
+	for _, content := range []string{" ", "\n\t", "\u200B", "hidden\x00suffix", "\u202Eapprove", "text\x1b[2J"} {
+		q.Proposal.Content = content
+		require.Error(t, protovalidate.Validate(q))
+	}
+	q.Proposal.Content = "行动项\nCheck\t✓ 👩‍💻"
+	require.NoError(t, protovalidate.Validate(q))
 	q.Proposal.Target = "other"
 	require.Error(t, protovalidate.Validate(q))
 	q.Proposal = nil
 	require.Error(t, protovalidate.Validate(q))
 	q.Action = api.TaskAction_TASK_ACTION_FAIL
+	require.Error(t, protovalidate.Validate(q))
+	q.Failure = " \t"
 	require.Error(t, protovalidate.Validate(q))
 	q.Failure = "failed"
 	require.NoError(t, protovalidate.Validate(q))
