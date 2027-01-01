@@ -28,7 +28,7 @@ DB_TESTS = {
     "gateway": ["TestConnectionLease"],
     "auth": ["TestLoginBoundaries", "TestConcurrentLoginRefreshRemoval", "TestConcurrentCodeReservationAndConsumption", "TestVerificationBudgetWindows", "TestConcurrentBudgetBoundaries", "TestVerificationBudgetFailure"],
     "media": ["TestCapacityLifecycle", "TestMediaBudgets"],
-    "message": ["TestCaseRetention", "TestSendReservation", "TestReactionTransactions", "TestGroupReactionMembership", "TestReactionFanoutFailureRollsBack"],
+    "message": ["TestCaseRetention", "TestDeletionReceipt", "TestSendReservation", "TestReactionTransactions", "TestGroupReactionMembership", "TestReactionFanoutFailureRollsBack"],
 }
 SKIPS = {
     "TestAgentRoot_LLM_CreateAgent",

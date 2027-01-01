@@ -1,6 +1,7 @@
 package message
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -9,15 +10,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCaseRetention(t *testing.T) {
+func privacyFixture(t *testing.T) (*Service, context.Context) {
+	t.Helper()
 	s, ctx := reactionTestService(t)
 	pool := s.repo.pg
-	for _, name := range []string{"000002_threads", "000003_safety", "000004_erasure", "000005_tasks", "000006_memories"} {
+	for _, name := range []string{"000002_threads", "000003_safety", "000004_erasure", "000005_tasks", "000006_memories", "000007_deletion_receipts"} {
 		sql, err := os.ReadFile("../../../db/postgres/migrations/" + name + ".up.sql")
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, string(sql))
 		require.NoError(t, err)
 	}
+	return s, ctx
+}
+
+func TestCaseRetention(t *testing.T) {
+	s, ctx := privacyFixture(t)
+	pool := s.repo.pg
 	_, err := pool.Exec(ctx, `
  INSERT INTO users(id,username,account_type,created_at,updated_at) VALUES (1,'subject',1,1,1);
  INSERT INTO safety_cases(id,reason,detail,status,closed_at) VALUES

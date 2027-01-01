@@ -32,7 +32,11 @@ func (s *Service) RequestDeletion(ctx context.Context, id middleware.Identity) (
 	if !ok {
 		return "", 0, kxerr.ErrVerifyCodeSendFailed
 	}
-	return s.sendVerifyCode(deletionMail(ctx), kind, addr, func(code string) (string, func(), error) {
+	ctx, err = withDeletionReceipt(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	return s.sendVerifyCode(ctx, kind, addr, func(code string) (string, func(), error) {
 		token, err := store.createCodeSession(ctx, deletionPrefix, addr, map[string]any{"code": code, "identity": addr, "identity_type": id.SessionID, "user_id": id.UserID, "attempts": 0})
 		return token, func() { store.deleteCodeSession(ctx, deletionPrefix+token, addr) }, err
 	})
@@ -50,5 +54,5 @@ func (s *Service) DeleteAccount(ctx context.Context, id middleware.Identity, tok
 	if fields["user_id"] != strconv.Itoa(int(id.UserID)) || fields["identity_type"] != id.SessionID {
 		return kxerr.ErrVerifyCodeInvalid
 	}
-	return s.applyChange(ctx, id, user.SessionChange{Kind: user.RetireAccount})
+	return s.applyChange(ctx, id, user.SessionChange{Kind: user.RetireAccount, ReceiptHash: []byte(fields["receipt_hash"])})
 }

@@ -136,6 +136,7 @@ const (
 type SessionChange struct {
 	Kind                       ChangeKind
 	VerifiedEmail              string
+	ReceiptHash                []byte
 	DeviceID, SessionID        string
 	PreviousHash, PasswordHash string
 }
@@ -146,6 +147,13 @@ func (r *PGDeviceRepo) ApplySessionChange(ctx context.Context, actor middleware.
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// A later registration must not be affected by a challenge for an unknown address.
+	if change.Kind == VerifiedEmailRetirement && actor.UserID == 0 {
+		if _, err = tx.Exec(ctx, "INSERT INTO deletion_receipts(receipt_hash) VALUES ($1)", change.ReceiptHash); err != nil {
+			return nil, err
+		}
+		return nil, tx.Commit(ctx)
+	}
 	var password string
 	if err = tx.QueryRow(ctx, "SELECT COALESCE(password_hash,'') FROM users WHERE id=$1 AND NOT retired FOR UPDATE", actor.UserID).Scan(&password); err != nil {
 		return nil, err
@@ -197,6 +205,9 @@ func (r *PGDeviceRepo) ApplySessionChange(ctx context.Context, actor middleware.
 		rows, err = tx.Query(ctx, base+" AND device_id<>$2"+result, actor.UserID, actor.DeviceID)
 	case RetireAccount, VerifiedEmailRetirement:
 		if err := retire(ctx, tx, actor.UserID); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, "INSERT INTO deletion_receipts(receipt_hash,user_id) VALUES ($1,$2)", change.ReceiptHash, actor.UserID); err != nil {
 			return nil, err
 		}
 		fallthrough

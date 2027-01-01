@@ -211,6 +211,9 @@ func (r *Repository) checkSending(ctx context.Context, uid int32) error {
 const pruneCases = `DELETE FROM safety_cases WHERE closed_at<now()-interval '30 days'
  AND NOT EXISTS (SELECT 1 FROM sending_restrictions r WHERE r.case_id=safety_cases.id)`
 
+const pruneReceipts = `DELETE FROM deletion_receipts WHERE receipt_hash IN
+ (SELECT receipt_hash FROM deletion_progress WHERE expires_at<=now() LIMIT 5000)`
+
 // RunGrantCleanup removes expired metadata. Read checks never depend on the sweep.
 func (s *Service) RunGrantCleanup(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
@@ -223,6 +226,9 @@ func (s *Service) RunGrantCleanup(ctx context.Context) {
 		}
 		if err == nil {
 			_, err = s.repo.pg.Exec(sweep, pruneCases)
+		}
+		if err == nil {
+			_, err = s.repo.pg.Exec(sweep, pruneReceipts)
 		}
 		if err == nil {
 			_, err = s.repo.pg.Exec(sweep, "DELETE FROM safety_actions WHERE created_at<now()-interval '90 days' AND NOT EXISTS(SELECT 1 FROM sending_restrictions r WHERE r.case_id=safety_actions.case_id)")

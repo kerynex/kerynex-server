@@ -67,7 +67,9 @@ func (h Safety) SubmitHelp(ctx context.Context, r *connect.Request[api.SubmitHel
 func (h Safety) ReadHelp(ctx context.Context, r *connect.Request[api.ReadHelpRequest]) (*connect.Response[api.ReadHelpResponse], error) {
 	sum := sha256.Sum256([]byte(r.Msg.Receipt))
 	response := new(api.ReadHelpResponse)
-	err := h.Messages.repo.pg.QueryRow(ctx, "SELECT id,status,response FROM safety_cases WHERE receipt_hash=$1 AND (closed_at IS NULL OR closed_at>now()-interval '30 days')", sum[:]).Scan(&response.CaseId, &response.Status, &response.Response)
+	err := h.Messages.repo.pg.QueryRow(ctx, `SELECT id,status,response FROM safety_cases WHERE receipt_hash=$1 AND (closed_at IS NULL OR closed_at>now()-interval '30 days')
+ UNION ALL
+ SELECT 0,status,'' FROM deletion_progress WHERE receipt_hash=$1 AND (expires_at IS NULL OR expires_at>now())`, sum[:]).Scan(&response.CaseId, &response.Status, &response.Response)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("receipt unavailable"))
 	}
