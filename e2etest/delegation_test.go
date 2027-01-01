@@ -41,14 +41,14 @@ func TestAgentAttachmentScope(t *testing.T) {
 		id   int64
 		file string
 	}
-	upload := func(name string, client int64) source {
+	upload := func(name string, client int64, parent *int64) source {
 		t.Helper()
 		data := []byte(name + " content")
 		target := prepareFile(t, owner, shared.MediaPurpose_MEDIA_PURPOSE_MESSAGE, "text/plain", len(data))
 		require.Equal(t, 200, putFile(t, target, data))
 		file := finishFile(t, owner, target).FileId
 		sent, e := env.Message.SendMessage(ctx, WithAuth(owner, &api.SendMessageRequest{
-			ConversationId: conv, ClientMessageId: client,
+			ConversationId: conv, ClientMessageId: client, ReplyToMessageId: parent,
 			Body: &shared.MessageBody{Type: shared.MessageType_MESSAGE_TYPE_FILE, Content: &shared.MessageBody_File{
 				File: &shared.FileContent{FileId: file, Filename: name, SizeBytes: int64(len(data)), MimeType: "text/plain"},
 			}},
@@ -61,8 +61,8 @@ func TestAgentAttachmentScope(t *testing.T) {
 		}, 5*time.Second, 50*time.Millisecond)
 		return source{id, file}
 	}
-	private := upload("private.txt", 71)
-	selected := upload("selected.txt", 72)
+	private := upload("private.txt", 71, nil)
+	selected := upload("selected.txt", 72, &private.id)
 	check := func(item source, allowed bool) {
 		t.Helper()
 		_, readErr := env.Message.GetMessage(ctx, WithAuth(token, &api.GetMessageRequest{ConversationId: conv, MessageId: item.id}))
@@ -91,9 +91,59 @@ func TestAgentAttachmentScope(t *testing.T) {
 	check(private, false)
 	check(selected, false)
 	grant := share()
+	// Sharing a reply must not make the root or a saved quotation readable.
+	history := func(before *int64) *api.GetThreadHistoryResponse {
+		t.Helper()
+		q := &api.GetThreadHistoryRequest{ConversationId: conv, ThreadRootId: private.id, Limit: 1}
+		if before != nil {
+			q.Cursor = &api.GetThreadHistoryRequest_BeforeMessageId{BeforeMessageId: *before}
+		}
+		page, e := env.Message.GetThreadHistory(ctx, WithAuth(token, q))
+		require.NoError(t, e)
+		require.Nil(t, page.Msg.Root)
+		for _, reply := range page.Msg.Replies {
+			require.Equal(t, private.id, reply.GetThreadRootId())
+			require.Empty(t, reply.GetReplyTo().GetContentPreview())
+			require.Zero(t, reply.GetReplyTo().GetSenderId())
+		}
+		return page.Msg
+	}
+	page := history(nil)
+	require.Len(t, page.Replies, 1)
+	require.Equal(t, selected.id, page.Replies[0].MessageId)
+	require.Equal(t, private.id, page.Replies[0].GetReplyTo().GetMessageId())
+	reply := func(client int64) (int64, error) {
+		sent, e := env.Message.SendMessage(ctx, WithAuth(token, &api.SendMessageRequest{
+			ConversationId: conv, ClientMessageId: client, ReplyToMessageId: &selected.id,
+			Body: &shared.MessageBody{Type: shared.MessageType_MESSAGE_TYPE_TEXT, Content: &shared.MessageBody_Text{Text: &shared.TextContent{Text: "Received"}}},
+		}))
+		if e != nil {
+			return 0, e
+		}
+		return sent.Msg.MessageId, nil
+	}
+	id, e := reply(73)
+	require.NoError(t, e)
+	retry, e := reply(73)
+	require.NoError(t, e)
+	require.Equal(t, id, retry)
+	require.Eventually(t, func() bool {
+		m, e := env.Message.GetMessage(ctx, WithAuth(owner, &api.GetMessageRequest{ConversationId: conv, MessageId: id}))
+		return e == nil && m.Msg.Message.GetReplyTo().GetMessageId() == selected.id
+	}, 5*time.Second, 50*time.Millisecond)
+	page = history(nil)
+	require.True(t, page.HasMore)
+	require.Len(t, page.Replies, 1)
+	require.Equal(t, id, page.Replies[0].MessageId)
+	older := history(&id)
+	require.Len(t, older.Replies, 1)
+	require.Equal(t, selected.id, older.Replies[0].MessageId)
 	_, err = env.Safety.RevokeAgentAccess(ctx, WithAuth(owner, &api.RevokeAgentAccessRequest{GrantId: grant}))
 	require.NoError(t, err)
 	check(selected, false)
+	require.Empty(t, history(&id).Replies)
+	_, err = reply(74)
+	require.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	share()
 	_, err = env.Group.RemoveMember(ctx, WithAuth(owner, &api.RemoveMemberRequest{GroupId: gid, TargetId: aid}))
 	require.NoError(t, err)
