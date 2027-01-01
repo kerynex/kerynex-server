@@ -273,16 +273,14 @@ func (h Tasks) UpdateTask(ctx context.Context, r *connect.Request[api.UpdateTask
 		if t.Run != q.Run || t.Version != q.Version {
 			return nil
 		}
-		// Bound repeated revisions even for direct RPC callers. Leave room
-		// for a final decision, cancellation or expiry at the limit.
-		if t.Version >= 256 && (q.Action == api.TaskAction_TASK_ACTION_PROPOSE || q.Action == api.TaskAction_TASK_ACTION_RETRY) {
-			return kxerr.ErrSafetyLimit
-		}
 		if q.Action == api.TaskAction_TASK_ACTION_RETRY && t.State != taskFailed {
 			return nil
 		}
 		if !live(t.State) && q.Action != api.TaskAction_TASK_ACTION_RETRY {
 			return nil
+		}
+		if exceedsDraftLimit(t, q.Action) {
+			return kxerr.ErrSafetyLimit
 		}
 		g, err := taskPermission(ctx, tx, t.TaskId, uid)
 		if err != nil {
@@ -324,6 +322,20 @@ func (h Tasks) UpdateTask(ctx context.Context, r *connect.Request[api.UpdateTask
 		return nil, kxerr.ToConnect(err)
 	}
 	return connect.NewResponse(&out), nil
+}
+
+// Reserve versions for retry, start and the first draft before opening a new run.
+// Decisions, delivery and cancellation remain possible after the last draft.
+func exceedsDraftLimit(t *api.TaskSnapshot, action api.TaskAction) bool {
+	const lastDraft = 256
+	switch action {
+	case api.TaskAction_TASK_ACTION_RETRY:
+		return t.State == taskFailed && t.Version > lastDraft-3
+	case api.TaskAction_TASK_ACTION_PROPOSE:
+		return (t.State == taskRunning || t.State == taskPending || t.State == taskApproved) && t.Version >= lastDraft
+	default:
+		return false
+	}
 }
 
 func transition(t *api.TaskSnapshot, q *api.UpdateTaskRequest, deadline, now int64) bool {
