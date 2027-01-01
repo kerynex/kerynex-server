@@ -20,7 +20,8 @@ import (
 // No public moderation endpoint. Operators need database access and an explicit case ID.
 func safetyCmd() *cobra.Command {
 	var file string
-	cmd := &cobra.Command{Use: "cases [ID [inspect|resolve|dismiss|restrict|restore]]", Short: "List open cases, inspect one, or read a private reply from stdin", Args: cobra.MaximumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+	var summary, notify bool
+	cmd := &cobra.Command{Use: "cases [ID [inspect|resolve|dismiss|restrict|restore|overturn]]", Short: "List open cases, inspect one, or read a private reply from stdin", Args: cobra.MaximumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 		defer cancel()
 		var cfg config.ServerConfig
@@ -32,6 +33,12 @@ func safetyCmd() *cobra.Command {
 			return err
 		}
 		defer pool.Close()
+		if summary || notify {
+			if len(args) > 0 || (summary && notify) {
+				return errors.New("use either --summary or --notify without a case ID")
+			}
+			return reviewSummary(ctx, pool, cfg.Verify.Email, notify, cmd.OutOrStdout())
+		}
 		var id int64
 		if len(args) > 0 {
 			id, err = strconv.ParseInt(args[0], 10, 64)
@@ -40,7 +47,12 @@ func safetyCmd() *cobra.Command {
 			}
 		}
 		if len(args) < 2 {
-			rows, err := pool.Query(ctx, `SELECT id,reason,status,CASE WHEN id=$1 THEN detail ELSE '' END,conversation_id,message_id,created_at,created_at+CASE WHEN reason IN ('unsafe','abuse') THEN interval '4 hours' ELSE interval '24 hours' END AS review_by,CASE WHEN id=$1 AND reason IN ('support','web_support') THEN (SELECT case_id FROM sending_restrictions WHERE user_id=reporter) END FROM safety_cases WHERE (id=$1 OR ($1=0 AND status='open')) ORDER BY review_by,id LIMIT 100`, id)
+			rows, err := pool.Query(ctx, `SELECT c.id,c.reason,c.status,CASE WHEN c.id=$1 THEN c.detail ELSE '' END,
+ c.conversation_id,c.message_id,c.created_at,q.review_by,
+ CASE WHEN c.id=$1 THEN r.case_id END
+ FROM safety_cases c LEFT JOIN safety_review_queue q ON q.id=c.id
+ LEFT JOIN sending_restrictions r ON r.user_id=c.reporter AND r.case_id=c.restriction_case_id
+ WHERE c.id=$1 OR ($1=0 AND c.status='open') ORDER BY q.review_by,c.id LIMIT 100`, id)
 			if err != nil {
 				return err
 			}
@@ -50,7 +62,8 @@ func safetyCmd() *cobra.Command {
 					ID                     int64
 					Reason, Status, Detail string
 					Conversation, Message  int64
-					CreatedAt, ReviewBy    time.Time
+					CreatedAt              time.Time
+					ReviewBy               *time.Time
 					ActiveRestriction      *int64
 				}
 				if err = rows.Scan(&row.ID, &row.Reason, &row.Status, &row.Detail, &row.Conversation, &row.Message, &row.CreatedAt, &row.ReviewBy, &row.ActiveRestriction); err != nil {
@@ -92,7 +105,7 @@ func safetyCmd() *cobra.Command {
 				Body      json.RawMessage
 			}{msg.GetUpdatedAt(), data})
 		}
-		status := map[string]string{"resolve": "resolved", "dismiss": "dismissed", "restrict": "restricted", "restore": "restored"}[args[1]]
+		status := map[string]string{"resolve": "resolved", "dismiss": "dismissed", "restrict": "restricted", "restore": "restored", "overturn": "resolved"}[args[1]]
 		if status == "" {
 			return errors.New("unknown action")
 		}
@@ -106,6 +119,12 @@ func safetyCmd() *cobra.Command {
 			return err
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
+		if args[1] == "overturn" {
+			if err := overturnAppeal(ctx, tx, id, reply); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
 		var target *int32
 		err = tx.QueryRow(ctx, `UPDATE safety_cases SET response=$2,status=$3,closed_at=now()
  WHERE id=$1 AND (status='open' AND $3<>'restored' OR status='restricted' AND $3='restored') RETURNING subject_id`, id, reply, status).Scan(&target)
@@ -131,17 +150,15 @@ func safetyCmd() *cobra.Command {
 				return err
 			}
 		case "restored":
-			if _, err = tx.Exec(ctx, "DELETE FROM sending_restrictions WHERE case_id=$1", id); err != nil {
+			if target == nil {
+				return errors.New("missing restriction subject")
+			}
+			if err = clearRestriction(ctx, tx, id, *target); err != nil {
 				return err
 			}
 		}
 		if (status == "restricted" || status == "restored") && target != nil {
-			notice := "Sending restricted. Contact private support to appeal. / 发送已受限，可通过私密工单申诉。"
-			if status == "restored" {
-				notice = "Sending restored. / 已恢复发送权限。"
-			}
-			if _, err = tx.Exec(ctx, `INSERT INTO safety_cases(reporter,reason,detail,status,response,closed_at)
- SELECT id,'moderation_notice','',$2,$3,now() FROM users WHERE id=$1 AND NOT retired AND account_type=1`, *target, status, notice); err != nil {
+			if err = sendCaseNotice(ctx, tx, *target, status); err != nil {
 				return err
 			}
 		}
@@ -150,6 +167,8 @@ func safetyCmd() *cobra.Command {
 		}
 		return tx.Commit(ctx)
 	}}
+	cmd.Flags().BoolVar(&summary, "summary", false, "Show queue counts without case data")
+	cmd.Flags().BoolVar(&notify, "notify", false, "Send a rate-limited queue summary to KERYNEX_REVIEW_MAILBOX")
 	cmd.Flags().StringVar(&file, "config", "configs/server.yaml", "Server configuration")
 	return cmd
 }

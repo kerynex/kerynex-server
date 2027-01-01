@@ -62,16 +62,20 @@ fi
 # Expose counts only. No email, case, account or receipt identifiers.
 sql="SELECT count(*) FILTER (WHERE completed_at IS NULL),
  count(*) FILTER (WHERE completed_at IS NULL AND (attempts>0 OR requested_at<now()-interval '1 hour')),
- (SELECT count(*) FROM safety_cases WHERE status='open'),
- (SELECT count(*) FROM safety_cases WHERE status='open' AND created_at+CASE WHEN reason IN ('unsafe','abuse') THEN interval '4 hours' ELSE interval '24 hours' END<now())
+ (SELECT count(*) FROM safety_review_queue),
+ (SELECT count(*) FROM safety_review_queue WHERE review_by<=now()),
+ (SELECT count(*) FROM safety_review_queue WHERE review_by>now() AND review_by<=now()+interval '1 hour'),
+ (SELECT count(*) FROM safety_review_queue WHERE reason IN ('unsafe','abuse'))
  FROM account_erasure"
 if data=$(timeout 8 runuser -u kxpg -- /opt/kerynex/runtime/pgsql/bin/psql -XAtq -h /run/kxpg -d kerynex -v ON_ERROR_STOP=1 -c "$sql") &&
-    [[ $data =~ ^[0-9]+(\|[0-9]+){3}$ ]]; then
-    IFS='|' read -r jobs delayed cases overdue <<<"$data"
+    [[ $data =~ ^[0-9]+(\|[0-9]+){5}$ ]]; then
+    IFS='|' read -r jobs delayed cases overdue soon urgent <<<"$data"
     emit erasure_pending "$jobs"
     emit erasure_delayed "$delayed"
     emit cases_open "$cases"
     emit cases_overdue "$overdue"
+    emit cases_due_soon "$soon"
+    emit cases_urgent "$urgent"
     ((delayed==0 && overdue==0)) || warn 'privacy cleanup or case review overdue'
 else
     warn 'privacy metrics unavailable'

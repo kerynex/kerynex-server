@@ -2,6 +2,8 @@ package infra
 
 import (
 	"context"
+	"fmt"
+	"github.com/kerynex/kerynex-server/internal/config"
 
 	"github.com/kerynex/kerynex-x/kxlog"
 )
@@ -27,4 +29,23 @@ func NewLogEmailProvider() *LogEmailProvider {
 func (p *LogEmailProvider) SendEmail(_ context.Context, to string, subject string, htmlBody string) error {
 	kxlog.Info("email delivery suppressed in development mode")
 	return nil
+}
+
+// NewEmailProvider selects the configured delivery channel.
+func NewEmailProvider(ctx context.Context, cfg config.EmailDeliveryConfig) (EmailProvider, error) {
+	switch cfg.Provider {
+	case "smtp":
+		return NewSMTPEmailProvider(cfg.SMTP)
+	case "ses":
+		return NewSESEmailProvider(ctx, SESConfig{
+			Region:    cfg.SES.Region,
+			From:      cfg.SES.From,
+			AccessKey: cfg.SES.AccessKey,
+			SecretKey: cfg.SES.SecretKey,
+		})
+	case "log", "":
+		return NewLogEmailProvider(), nil
+	default:
+		return nil, fmt.Errorf("unknown email provider: %q", cfg.Provider)
+	}
 }

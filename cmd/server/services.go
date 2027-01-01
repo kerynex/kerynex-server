@@ -202,7 +202,7 @@ func buildCodeSender(ctx context.Context, cfg config.VerifyDeliveryConfig) (auth
 	if err != nil {
 		return nil, err
 	}
-	email, err := buildEmailProvider(ctx, cfg.Email)
+	email, err := infra.NewEmailProvider(ctx, cfg.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -225,24 +225,6 @@ func buildSMSProvider(cfg config.SMSDeliveryConfig) (infra.SMSProvider, error) {
 		return infra.NewLogSMSProvider(), nil
 	default:
 		return nil, fmt.Errorf("unknown sms provider: %q", cfg.Provider)
-	}
-}
-
-func buildEmailProvider(ctx context.Context, cfg config.EmailDeliveryConfig) (infra.EmailProvider, error) {
-	switch cfg.Provider {
-	case "smtp":
-		return infra.NewSMTPEmailProvider(cfg.SMTP)
-	case "ses":
-		return infra.NewSESEmailProvider(ctx, infra.SESConfig{
-			Region:    cfg.SES.Region,
-			From:      cfg.SES.From,
-			AccessKey: cfg.SES.AccessKey,
-			SecretKey: cfg.SES.SecretKey,
-		})
-	case "log", "":
-		return infra.NewLogEmailProvider(), nil
-	default:
-		return nil, fmt.Errorf("unknown email provider: %q", cfg.Provider)
 	}
 }
 

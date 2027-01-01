@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"strconv"
 
 	kxerr "github.com/kerynex/kerynex-proto/errors"
@@ -13,10 +15,16 @@ import (
 const supportPrefix = "support{codes}:"
 const webDeletePrefix = "weberase{codes}:"
 
-type mailPurpose struct{}
+type deletionReceiptKey struct{}
 
-func deletionMail(ctx context.Context) context.Context {
-	return context.WithValue(ctx, mailPurpose{}, true)
+// Only the verification channel receives the receipt. The unauthenticated
+// challenge requester must not learn it, even after a successful deletion.
+func withDeletionReceipt(ctx context.Context) (context.Context, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, deletionReceiptKey{}, base64.RawURLEncoding.EncodeToString(raw[:])), nil
 }
 
 // The verified address can request help even without an account. Always take
@@ -42,7 +50,10 @@ func (s *Service) RequestHelpCode(ctx context.Context, email, purpose string) (s
 	prefix := supportPrefix
 	if purpose == "delete" {
 		prefix = webDeletePrefix
-		ctx = deletionMail(ctx)
+		ctx, err = withDeletionReceipt(ctx)
+		if err != nil {
+			return "", 0, err
+		}
 	}
 	return s.sendVerifyCode(ctx, kind, email, func(code string) (string, func(), error) {
 		token, e := store.createCodeSession(ctx, prefix, email, map[string]any{"code": code, "identity": email, "identity_type": purpose, "user_id": uid, "attempts": 0})
@@ -50,34 +61,31 @@ func (s *Service) RequestHelpCode(ctx context.Context, email, purpose string) (s
 	})
 }
 
-func (s *Service) verifyHelp(ctx context.Context, prefix, token, code string) (int32, string, error) {
+func (s *Service) verifyHelp(ctx context.Context, prefix, token, code string) (int32, map[string]string, error) {
 	store, ok := s.sessions.(*RedisSessionStore)
 	if !ok {
-		return 0, "", kxerr.ErrVerifyCodeInvalid
+		return 0, nil, kxerr.ErrVerifyCodeInvalid
 	}
 	fields, err := store.validateCode(ctx, prefix+token, code)
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	id, err := strconv.ParseInt(fields["user_id"], 10, 32)
 	if err != nil {
-		return 0, "", kxerr.ErrVerifyCodeInvalid
+		return 0, nil, kxerr.ErrVerifyCodeInvalid
 	}
-	return int32(id), fields["identity"], nil
+	return int32(id), fields, nil
 }
 
-func (s *Service) VerifyHelp(ctx context.Context, token, code string) (int32, error) {
-	id, _, err := s.verifyHelp(ctx, supportPrefix, token, code)
-	return id, err
+func (s *Service) VerifyHelp(ctx context.Context, token, code string) (int32, string, error) {
+	id, fields, err := s.verifyHelp(ctx, supportPrefix, token, code)
+	return id, fields["identity"], err
 }
 
 func (s *Service) DeleteByEmail(ctx context.Context, token, code string) error {
-	id, email, err := s.verifyHelp(ctx, webDeletePrefix, token, code)
+	id, fields, err := s.verifyHelp(ctx, webDeletePrefix, token, code)
 	if err != nil {
 		return err
 	}
-	if id == 0 {
-		return nil
-	}
-	return s.applyChange(ctx, middleware.Identity{UserID: id}, user.SessionChange{Kind: user.VerifiedEmailRetirement, VerifiedEmail: email})
+	return s.applyChange(ctx, middleware.Identity{UserID: id}, user.SessionChange{Kind: user.VerifiedEmailRetirement, VerifiedEmail: fields["identity"], ReceiptHash: []byte(fields["receipt_hash"])})
 }

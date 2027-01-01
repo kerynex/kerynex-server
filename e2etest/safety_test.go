@@ -148,3 +148,84 @@ func TestSafety(t *testing.T) {
 	_, err = env.Safety.ContactSupport(ctx, WithAuth(freshSession, &api.ContactSupportRequest{Detail: "test"}))
 	require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 }
+
+// Verify both appeal entry points, including replacement of a restriction while
+// an earlier appeal is still open. Only the receipt holder sees a web reply.
+func TestPrivateAppeal(t *testing.T) {
+	binary := os.Getenv("KERYNEX_TEST_ADMIN")
+	if binary == "" {
+		t.Skip("requires an isolated admin binary")
+	}
+	ctx := t.Context()
+	email := "appeal" + strconv.FormatInt(time.Now().UnixNano(), 10) + "@example.org"
+	verify, err := env.Auth.RequestVerifyCode(ctx, connect.NewRequest(&api.RequestVerifyCodeRequest{IdentityType: api.IdentityType_IDENTITY_TYPE_EMAIL, IdentityValue: email}))
+	require.NoError(t, err)
+	account, err := env.Auth.VerifyCode(ctx, connect.NewRequest(&api.VerifyCodeRequest{VerifyToken: verify.Msg.VerifyToken, Code: testVerifyCode, DeviceInfo: &api.DeviceInput{DeviceId: "private", DeviceType: shared.DeviceType_DEVICE_TYPE_CLI, DeviceName: "test"}}))
+	require.NoError(t, err)
+	token := account.Msg.AccessToken
+	reporter, other := env.RegisterUser(t)
+	conv := env.MakeFriends(t, token, other, account.Msg.UserId, reporter)
+	decide := func(id int64, action, reply string) error {
+		cmd := exec.CommandContext(ctx, binary, "cases", "--config", "/cfg/server.yaml", strconv.FormatInt(id, 10), action)
+		cmd.Stdin = strings.NewReader(reply)
+		return cmd.Run()
+	}
+	send := func() (*connect.Response[api.SendMessageResponse], error) {
+		return env.Message.SendMessage(ctx, WithAuth(token, &api.SendMessageRequest{ConversationId: conv, ClientMessageId: time.Now().UnixNano(), Body: &shared.MessageBody{Type: shared.MessageType_MESSAGE_TYPE_TEXT, Content: &shared.MessageBody_Text{Text: &shared.TextContent{Text: "example"}}}}))
+	}
+	restrict := func() int64 {
+		t.Helper()
+		msg, e := send()
+		require.NoError(t, e)
+		var id int64
+		require.Eventually(t, func() bool {
+			r, e := env.Safety.ReportMessage(ctx, WithAuth(other, &api.ReportMessageRequest{ConversationId: conv, MessageId: msg.Msg.MessageId, Reason: "abuse"}))
+			if e != nil {
+				return false
+			}
+			id = r.Msg.Receipt.CaseId
+			return true
+		}, 5*time.Second, 50*time.Millisecond)
+		require.NoError(t, decide(id, "restrict", "reviewed"))
+		return id
+	}
+	cases := func(who string) []*api.SafetyCase {
+		t.Helper()
+		r, e := env.Safety.ListCases(ctx, WithAuth(who, &api.ListCasesRequest{}))
+		require.NoError(t, e)
+		return r.Msg.Cases
+	}
+	first := restrict()
+	require.Equal(t, "restricted", cases(token)[0].Status)
+	earlier, err := env.Safety.ContactSupport(ctx, WithAuth(token, &api.ContactSupportRequest{Detail: "earlier appeal"}))
+	require.NoError(t, err)
+	require.NoError(t, decide(first, "restore", "prior correction"))
+	restrict()
+	require.Error(t, decide(earlier.Msg.Receipt.CaseId, "overturn", "stale"))
+	_, err = send()
+	require.Error(t, err)
+	require.NoError(t, decide(earlier.Msg.Receipt.CaseId, "resolve", "earlier case only"))
+	code, err := env.Help.RequestHelpCode(ctx, connect.NewRequest(&api.RequestHelpCodeRequest{Email: email, Purpose: "support"}))
+	require.NoError(t, err)
+	req := &api.SubmitHelpRequest{Challenge: code.Msg.Challenge, Code: testVerifyCode, Detail: "request a new review"}
+	appeal, err := env.Help.SubmitHelp(ctx, connect.NewRequest(req))
+	require.NoError(t, err)
+	_, err = env.Help.SubmitHelp(ctx, connect.NewRequest(req))
+	require.Error(t, err)
+	id := appeal.Msg.CaseId
+	require.NoError(t, decide(id, "overturn", "private response"))
+	require.Error(t, decide(id, "overturn", "repeat"))
+	_, err = send()
+	require.NoError(t, err)
+	require.Equal(t, "restored", cases(token)[0].Status)
+	for _, who := range []string{token, other} {
+		for _, c := range cases(who) {
+			require.NotEqual(t, id, c.CaseId)
+			require.NotContains(t, c.Response, "private response")
+		}
+	}
+	r, err := env.Help.ReadHelp(ctx, connect.NewRequest(&api.ReadHelpRequest{Receipt: appeal.Msg.Receipt}))
+	require.NoError(t, err)
+	require.Equal(t, "resolved", r.Msg.Status)
+	require.Equal(t, "private response", r.Msg.Response)
+}

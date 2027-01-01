@@ -29,7 +29,7 @@ func (h Safety) DeleteByEmail(ctx context.Context, r *connect.Request[api.Delete
 }
 
 func (h Safety) SubmitHelp(ctx context.Context, r *connect.Request[api.SubmitHelpRequest]) (*connect.Response[api.SubmitHelpResponse], error) {
-	uid, err := h.Auth.VerifyHelp(ctx, r.Msg.Challenge, r.Msg.Code)
+	uid, email, err := h.Auth.VerifyHelp(ctx, r.Msg.Challenge, r.Msg.Code)
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
@@ -47,14 +47,15 @@ func (h Safety) SubmitHelp(ctx context.Context, r *connect.Request[api.SubmitHel
 	defer func() { _ = tx.Rollback(ctx) }()
 	if uid > 0 {
 		var active bool
-		if err = tx.QueryRow(ctx, "SELECT NOT retired FROM users WHERE id=$1 FOR UPDATE", uid).Scan(&active); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT NOT retired AND COALESCE(email=$2,false) FROM users WHERE id=$1 FOR UPDATE", uid, email).Scan(&active); err != nil {
 			return nil, kxerr.ToConnect(err)
 		}
 		if !active {
 			uid = 0
 		}
 	}
-	err = tx.QueryRow(ctx, "INSERT INTO safety_cases(reporter,reason,detail,receipt_hash) VALUES(NULLIF($1::integer,0),'web_support',$2,$3) RETURNING id", uid, r.Msg.Detail, sum[:]).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO safety_cases(reporter,reason,detail,receipt_hash,restriction_case_id)
+ VALUES(NULLIF($1::integer,0),'web_support',$2,$3,(SELECT case_id FROM sending_restrictions WHERE user_id=$1)) RETURNING id`, uid, r.Msg.Detail, sum[:]).Scan(&id)
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
@@ -67,7 +68,9 @@ func (h Safety) SubmitHelp(ctx context.Context, r *connect.Request[api.SubmitHel
 func (h Safety) ReadHelp(ctx context.Context, r *connect.Request[api.ReadHelpRequest]) (*connect.Response[api.ReadHelpResponse], error) {
 	sum := sha256.Sum256([]byte(r.Msg.Receipt))
 	response := new(api.ReadHelpResponse)
-	err := h.Messages.repo.pg.QueryRow(ctx, "SELECT id,status,response FROM safety_cases WHERE receipt_hash=$1 AND (closed_at IS NULL OR closed_at>now()-interval '30 days')", sum[:]).Scan(&response.CaseId, &response.Status, &response.Response)
+	err := h.Messages.repo.pg.QueryRow(ctx, `SELECT id,status,response FROM safety_cases WHERE receipt_hash=$1 AND (closed_at IS NULL OR closed_at>now()-interval '30 days')
+ UNION ALL
+ SELECT 0,status,'' FROM deletion_progress WHERE receipt_hash=$1 AND (expires_at IS NULL OR expires_at>now())`, sum[:]).Scan(&response.CaseId, &response.Status, &response.Response)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("receipt unavailable"))
 	}

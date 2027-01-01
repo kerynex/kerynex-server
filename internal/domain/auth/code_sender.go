@@ -107,6 +107,9 @@ func NewCompositeCodeSender(sms infra.SMSProvider, email infra.EmailProvider, cf
 }
 
 func (c *CompositeCodeSender) SendSMS(ctx context.Context, phone string, code string) error {
+	if receipt, ok := ctx.Value(deletionReceiptKey{}).(string); ok {
+		return c.sms.SendSMS(ctx, phone, fmt.Sprintf("Kerynex permanent deletion code %s (5 min). Never share. After confirmation, check the private receipt in Help. Cleanup target 24h. Receipt valid until 30 days after completion. %s", code, receipt))
+	}
 	content, err := renderTemplate(c.smsTemplate, code)
 	if err != nil {
 		return fmt.Errorf("render sms template: %w", err)
@@ -115,8 +118,15 @@ func (c *CompositeCodeSender) SendSMS(ctx context.Context, phone string, code st
 }
 
 func (c *CompositeCodeSender) SendEmail(ctx context.Context, email string, code string) error {
-	if ctx.Value(mailPurpose{}) == true {
-		return c.email.SendEmail(ctx, email, "Kerynex account deletion / 账号注销", fmt.Sprintf("<p>Permanent deletion / 永久注销</p><strong>%s</strong><p>Valid for 5 minutes. Only enter this if you requested permanent removal. Never share it. / 仅用于本人申请的永久注销，五分钟内有效，请勿转发。</p>", code))
+	if receipt, ok := ctx.Value(deletionReceiptKey{}).(string); ok {
+		body := fmt.Sprintf(`<h2>Kerynex · Permanent deletion / 永久注销</h2>
+<p>Verification code / 验证码</p><strong>%s</strong>
+<p>Valid for 5 minutes. Only enter this if you requested deletion. Never share this message.</p>
+<p>五分钟内有效。仅在本人申请注销时输入，请勿转发此邮件。</p>
+<p>Private receipt / 私密回执</p><code style="overflow-wrap:anywhere">%s</code>
+<p>After confirming deletion, enter this receipt under Help → Check status on your service website. Sign-out is immediate. Allow 24 hours for server cleanup. Delays are possible. The receipt works until 30 days after completion.</p>
+<p>确认注销后立即退出登录。请在服务官网的「用户支持 → 查询进度」输入回执，查看清理进度与完成结果。服务端预计在 24 小时内完成，可能延迟。回执在完成后 30 天失效。</p>`, template.HTMLEscapeString(code), template.HTMLEscapeString(receipt))
+		return c.email.SendEmail(ctx, email, "Kerynex account deletion / 账号注销", body)
 	}
 	subject, err := renderTemplate(c.emailSubject, code)
 	if err != nil {

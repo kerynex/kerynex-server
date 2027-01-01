@@ -104,6 +104,10 @@ func (s *RedisSessionStore) createCodeSession(ctx context.Context, prefix, ident
 		return "", err
 	}
 	key := prefix + token
+	if receipt, ok := ctx.Value(deletionReceiptKey{}).(string); ok {
+		digest := sha256.Sum256([]byte(receipt))
+		fields["receipt_hash"] = digest[:]
+	}
 	fields["code"] = fmt.Sprintf("%x", sha256.Sum256([]byte(token+":"+fields["code"].(string))))
 	_, err = s.rdb.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 		pipe.HSet(ctx, key, fields)
@@ -135,9 +139,9 @@ func (s *RedisSessionStore) validateCode(ctx context.Context, key, code string) 
    redis.call('del',KEYS[1]); return {'limit'}
  end
  if hash~=ARGV[1] then return {'bad',tostring(ARGV[2]-redis.call('hincrby',KEYS[1],'attempts',1))} end
- local v=redis.call('hmget',KEYS[1],'identity','identity_type','user_id')
+ local v=redis.call('hmget',KEYS[1],'identity','identity_type','user_id','receipt_hash')
  redis.call('del',KEYS[1])
- return {'ok',v[1],v[2],v[3] or ''}`, []string{key}, digest, verifyMaxAttempts).StringSlice()
+ return {'ok',v[1],v[2],v[3] or '',v[4] or ''}`, []string{key}, digest, verifyMaxAttempts).StringSlice()
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +151,7 @@ func (s *RedisSessionStore) validateCode(ctx context.Context, key, code string) 
 	case "bad":
 		return nil, kxerr.ErrVerifyCodeInvalid.WithMeta("attempts_remaining", vals[1])
 	case "ok":
-		return map[string]string{"identity": vals[1], "identity_type": vals[2], "user_id": vals[3]}, nil
+		return map[string]string{"identity": vals[1], "identity_type": vals[2], "user_id": vals[3], "receipt_hash": vals[4]}, nil
 	default:
 		return nil, kxerr.ErrVerifyTokenExpired
 	}
