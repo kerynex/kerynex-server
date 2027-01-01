@@ -12,7 +12,7 @@ import (
 func TestCaseRetention(t *testing.T) {
 	s, ctx := reactionTestService(t)
 	pool := s.repo.pg
-	for _, name := range []string{"000002_threads", "000003_safety", "000004_erasure"} {
+	for _, name := range []string{"000002_threads", "000003_safety", "000004_erasure", "000005_tasks"} {
 		sql, err := os.ReadFile("../../../db/postgres/migrations/" + name + ".up.sql")
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, string(sql))
@@ -44,12 +44,18 @@ func TestCaseRetention(t *testing.T) {
  INSERT INTO safety_cases(id,reporter,reason,detail,status,closed_at) VALUES
  (5,1,'abuse','private details','restricted',now()),
  (6,1,'moderation_notice','','restricted',now());
+ INSERT INTO agent_tasks(id,owner_id,agent_id,conversation_id) VALUES(1,1,2,10);
+ INSERT INTO task_events VALUES(1,1,1,'');
+ INSERT INTO sandbox_posts VALUES(1,1,'receipt','sandbox/actions','private draft');
  INSERT INTO sending_restrictions VALUES (2,5)`)
 	require.NoError(t, err)
 	require.NoError(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		_, err := user.ReplayRemoval(ctx, tx, user.Removal{ID: 1, CreatedAt: 1})
 		return err
 	}))
+	var retained bool
+	require.NoError(t, pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_tasks UNION ALL SELECT 1 FROM task_events UNION ALL SELECT 1 FROM sandbox_posts)").Scan(&retained))
+	require.False(t, retained)
 	var kept []int64
 	require.NoError(t, pool.QueryRow(ctx, "SELECT array_agg(id ORDER BY id) FROM safety_cases WHERE id IN (5,6) AND reporter IS NULL AND detail=''").Scan(&kept))
 	require.Equal(t, []int64{5}, kept)

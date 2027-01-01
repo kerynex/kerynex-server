@@ -17,7 +17,7 @@ require (
 	github.com/gocql/gocql v1.7.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.1
-	github.com/kerynex/kerynex-proto v0.3.1-0.20261231154820-d1b29cf5608f
+	github.com/kerynex/kerynex-proto v0.3.1-0.20270101035621-bb3c01aca06f
 	github.com/kerynex/kerynex-x v0.3.0
 	github.com/minio/minio-go/v7 v7.0.100
 	github.com/nats-io/nats.go v1.50.0

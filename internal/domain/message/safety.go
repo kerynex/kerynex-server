@@ -219,6 +219,9 @@ func (s *Service) RunGrantCleanup(ctx context.Context) {
 		sweep, cancel := context.WithTimeout(ctx, 10*time.Second)
 		_, err := s.repo.pg.Exec(sweep, "DELETE FROM agent_grants WHERE id IN (SELECT id FROM agent_grants WHERE expires_at<=now() ORDER BY expires_at LIMIT 5000 FOR UPDATE SKIP LOCKED)")
 		if err == nil {
+			_, err = s.repo.pg.Exec(sweep, "DELETE FROM agent_tasks WHERE updated_at<now()-interval '30 days'")
+		}
+		if err == nil {
 			_, err = s.repo.pg.Exec(sweep, pruneCases)
 		}
 		if err == nil {
