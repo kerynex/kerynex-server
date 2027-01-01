@@ -88,6 +88,20 @@ func TestReactionTransactions(t *testing.T) {
 	require.Equal(t, int64(4), view.State.Revision)
 	require.Len(t, view.SelectedEmojis, 2)
 	require.NoError(t, s.queueRecall(ctx, &natsv1.MessageEvent{Envelope: msg}))
+	// Load the user erasure policy used by the visibility check.
+	for _, name := range []string{"000002_threads", "000003_safety"} {
+		sql, e := os.ReadFile("../../../db/postgres/migrations/" + name + ".up.sql")
+		require.NoError(t, e)
+		_, e = s.repo.pg.Exec(ctx, string(sql))
+		require.NoError(t, e)
+	}
+	stale := proto.Clone(msg).(*sharedv1.MessageEnvelope)
+	stale.Body = &sharedv1.MessageBody{Content: &sharedv1.MessageBody_Text{Text: &sharedv1.TextContent{Text: "private"}}}
+	unrelated := proto.Clone(stale).(*sharedv1.MessageEnvelope)
+	unrelated.ConversationId++
+	require.NoError(t, s.repo.RedactUnavailable(ctx, []*sharedv1.MessageEnvelope{stale, unrelated}))
+	require.NotNil(t, stale.Body.GetRecalled())
+	require.Equal(t, "private", unrelated.Body.GetText().Text)
 	require.ErrorIs(t, s.queueRecall(ctx, &natsv1.MessageEvent{Envelope: msg}), kxerr.ErrMessageAlreadyRecalled)
 	_, err = s.persistReaction(ctx, 2, msg, "👍", true)
 	require.ErrorIs(t, err, kxerr.ErrMessageAlreadyRecalled)

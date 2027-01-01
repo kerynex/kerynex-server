@@ -32,6 +32,7 @@ var agentRootUserID int32
 type Env struct {
 	Help         apiv1connect.HelpServiceClient
 	Tasks        apiv1connect.TaskServiceClient
+	Workspace    apiv1connect.WorkspaceServiceClient
 	Safety       apiv1connect.SafetyServiceClient
 	Auth         apiv1connect.AuthServiceClient
 	User         apiv1connect.UserServiceClient

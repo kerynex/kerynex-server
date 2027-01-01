@@ -87,6 +87,46 @@ func TestTaskApproval(t *testing.T) {
 	apply(owner, approve, true)
 	stale := command(api.TaskAction_TASK_ACTION_PUBLISH)
 	propose("second")
+	versions, err := env.Workspace.ListRevisions(ctx, WithAuth(owner, &api.ListRevisionsRequest{TaskId: grant}))
+	require.NoError(t, err)
+	require.Len(t, versions.Msg.Revisions, 2)
+	require.Equal(t, "first", versions.Msg.Revisions[1].Removed)
+	require.Equal(t, "second", versions.Msg.Revisions[1].Added)
+	_, err = env.Workspace.ListRevisions(ctx, WithAuth(other, &api.ListRevisionsRequest{TaskId: grant}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	require.Eventually(t, func() bool {
+		hits, err := env.Workspace.FindSources(ctx, WithAuth(other, &api.FindSourcesRequest{Query: "RELEASE", SenderId: uid, ConversationId: conv, ThreadRootId: mid}))
+		return err == nil && len(hits.Msg.Hits) == 1 && hits.Msg.Hits[0].MessageId == mid
+	}, 5*time.Second, 100*time.Millisecond)
+	save := func(version int64, text string, applied bool) {
+		updated, e := env.Workspace.SetMemory(ctx, WithAuth(owner, &api.SetMemoryRequest{ConversationId: conv, AgentId: aid, Version: version, Text: text}))
+		require.NoError(t, e)
+		require.Equal(t, applied, updated.Msg.Applied)
+	}
+	read := func(expected string) {
+		got, e := env.Workspace.ReadTaskMemory(ctx, WithAuth(bot, &api.ReadTaskMemoryRequest{TaskId: grant}))
+		require.NoError(t, e)
+		require.Equal(t, expected, got.Msg.Text)
+	}
+	version := func() int64 {
+		saved, e := env.Workspace.ListMemories(ctx, WithAuth(owner, &api.ListMemoriesRequest{}))
+		require.NoError(t, e)
+		require.Len(t, saved.Msg.Memories, 1)
+		return saved.Msg.Memories[0].Version
+	}
+	read("")
+	save(0, "Concise", true)
+	read("Concise")
+	v := version()
+	save(v, "Detailed", true)
+	save(v, "Stale", false)
+	read("Detailed")
+	private, err := env.Workspace.ListMemories(ctx, WithAuth(other, &api.ListMemoriesRequest{}))
+	require.NoError(t, err)
+	require.Empty(t, private.Msg.Memories)
+	save(version(), "", true)
+	save(v, "Resurrect", false)
+	read("")
 	apply(bot, stale, false)
 	apply(owner, approve, false)
 	apply(bot, command(api.TaskAction_TASK_ACTION_PUBLISH), false)
@@ -131,6 +171,8 @@ func TestTaskApproval(t *testing.T) {
 		require.Equal(t, receipt, result)
 	}
 	// Exercise each terminal path even if cancellation wins the race above.
+	_, err = env.Workspace.ReadTaskMemory(ctx, WithAuth(bot, &api.ReadTaskMemoryRequest{TaskId: grant}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	for _, terminal := range []api.TaskState{api.TaskState_TASK_STATE_SUCCEEDED, api.TaskState_TASK_STATE_CANCELLED, api.TaskState_TASK_STATE_REJECTED, api.TaskState_TASK_STATE_EXPIRED, api.TaskState_TASK_STATE_REVOKED} {
 		g, err := env.Safety.GrantAgentAccess(ctx, WithAuth(owner, &api.GrantAgentAccessRequest{
 			ConversationId: conv, MessageId: mid, AgentId: aid, TtlSeconds: 3600,
@@ -140,6 +182,7 @@ func TestTaskApproval(t *testing.T) {
 		created, err := env.Tasks.CreateTask(ctx, WithAuth(owner, &api.CreateTaskRequest{GrantId: grant}))
 		require.NoError(t, err)
 		task = created.Msg.Task
+		read("")
 		apply(bot, command(api.TaskAction_TASK_ACTION_START), true)
 		draft := command(api.TaskAction_TASK_ACTION_PROPOSE)
 		draft.Proposal = &api.TaskProposal{Content: "confirm", Target: "sandbox/actions", TtlSeconds: 60}

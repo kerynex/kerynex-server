@@ -98,6 +98,9 @@ func (s *Service) hydrateMessages(ctx context.Context, user int32, conv int64, m
 	if err != nil {
 		return err
 	}
+	if err := s.repo.RedactUnavailable(ctx, slices.Collect(maps.Values(parents))); err != nil {
+		return err
+	}
 	senders := make(map[int32]struct{})
 	for _, parent := range parents {
 		if parent.Body.GetType() != sharedv1.MessageType_MESSAGE_TYPE_RECALLED {
