@@ -24,6 +24,7 @@ func retire(ctx context.Context, tx pgx.Tx, uid int32) error {
 		"UPDATE groups SET avatar_url='' WHERE avatar_url IN (SELECT public_url FROM files WHERE uploader_id=$1 AND public_url<>'')",
 		"UPDATE users SET avatar_url='' WHERE avatar_url IN (SELECT public_url FROM files WHERE uploader_id=$1 AND public_url<>'')",
 		"UPDATE media_cleanup SET due_at=now() WHERE reserved_bytes=0 AND file_id IN(SELECT file_id FROM files WHERE uploader_id=$1)",
+		"DELETE FROM agent_tasks WHERE owner_id=$1 OR agent_id=$1",
 		"DELETE FROM agent_grants WHERE owner_id=$1",
 		"DELETE FROM group_members WHERE user_id=$1",
 		"DELETE FROM contacts WHERE user_id=$1 OR contact_user_id=$1",

@@ -62,6 +62,7 @@ func routes(ctx context.Context, d *deps, cfg *config.ServerConfig) (http.Handle
 
 	// api/v1
 	mux.Handle(apiv1connect.NewHelpServiceHandler(message.Safety{Auth: svc.Auth, Messages: svc.Message}, opts))
+	mux.Handle(apiv1connect.NewTaskServiceHandler(message.Tasks{Messages: svc.Message}, opts))
 	mux.Handle(apiv1connect.NewSafetyServiceHandler(message.Safety{Auth: svc.Auth, Messages: svc.Message}, opts))
 	mux.Handle(apiv1connect.NewAuthServiceHandler(auth.NewHandler(svc.Auth, cfg.Client), opts))
 	mux.Handle(apiv1connect.NewUserServiceHandler(user.NewHandler(svc.User, svc.Contact), opts))
