@@ -105,6 +105,13 @@ func TestMessage_Recall(t *testing.T) {
 
 	_, err = env.Message.RecallMessage(ctx, WithAuth(tokenA, &apiv1.RecallMessageRequest{ConversationId: convID, MessageId: sendResp.Msg.MessageId}))
 	require.NoError(t, err)
+	// A queued recall must hide the source before asynchronous persistence.
+	hits, err := env.Workspace.FindSources(ctx, WithAuth(tokenB, &apiv1.FindSourcesRequest{ConversationId: convID, Query: "to recall"}))
+	require.NoError(t, err)
+	require.Empty(t, hits.Msg.Hits)
+	current, err := env.Message.GetMessage(ctx, WithAuth(tokenB, &apiv1.GetMessageRequest{ConversationId: convID, MessageId: sendResp.Msg.MessageId}))
+	require.NoError(t, err)
+	require.NotNil(t, current.Msg.Message.Body.GetRecalled())
 }
 
 func TestMessage_DeleteMessages(t *testing.T) {

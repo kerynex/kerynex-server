@@ -33,7 +33,7 @@ type GroupInfoLookup interface {
 
 // MessageLookup provides message retrieval for conversation list enrichment.
 type MessageLookup interface {
-	RedactRetired(ctx context.Context, rows []*sharedv1.MessageEnvelope) error
+	RedactUnavailable(ctx context.Context, rows []*sharedv1.MessageEnvelope) error
 	GetMessage(ctx context.Context, conversationID, messageID int64) (*sharedv1.MessageEnvelope, error)
 }
 
@@ -92,7 +92,7 @@ func (h *Handler) ListConversations(ctx context.Context, req *connect.Request[ap
 		}
 	}
 
-	if err := h.messages.RedactRetired(ctx, messages); err != nil {
+	if err := h.messages.RedactUnavailable(ctx, messages); err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
 	var relatedUsers []*sharedv1.UserInfo

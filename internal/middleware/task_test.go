@@ -36,3 +36,19 @@ func TestTaskPayload(t *testing.T) {
 	q.Action = api.TaskAction_TASK_ACTION_CANCEL
 	require.Error(t, protovalidate.Validate(q))
 }
+
+func TestWorkspaceInputs(t *testing.T) {
+	request := &api.FindSourcesRequest{ThreadRootId: 1}
+	require.Error(t, protovalidate.Validate(request))
+	request.ConversationId = 23
+	require.NoError(t, protovalidate.Validate(request))
+	memory := &api.SetMemoryRequest{ConversationId: 23, AgentId: 7, Version: 42}
+	for _, text := range []string{" ", "a\x00b", "\u202eevil", "\u200B"} {
+		memory.Text = text
+		require.Error(t, protovalidate.Validate(memory))
+	}
+	memory.Text = "Short summaries 📝"
+	require.NoError(t, protovalidate.Validate(memory))
+	memory.Text = ""
+	require.NoError(t, protovalidate.Validate(memory))
+}

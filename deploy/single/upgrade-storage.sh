@@ -111,7 +111,7 @@ check_vhost "$tmp/live.conf" "$tmp/live.original"
 cp -p /etc/kerynex/server.yaml "$tmp/live.yaml"
 merge_existing "$tmp/live.yaml" "$tmp/live.conf"
 [[ $(query 'SELECT message_backend,update_backend FROM storage_backends') == 'postgres|postgres' ]]
-[[ $(query 'SELECT version FROM schema_migrations WHERE NOT dirty AND to_regclass($$public.message_sequences$$) IS NOT NULL') =~ ^[12345]$ ]]
+[[ $(query 'SELECT version FROM schema_migrations WHERE NOT dirty AND to_regclass($$public.message_sequences$$) IS NOT NULL') =~ ^[123456]$ ]]
 [[ $(query 'SELECT count(*) FROM files') == 0 ]] || die 'Existing files require a separate migration'
 [[ $(query "SELECT pg_database_size('kerynex')") -lt 4294967296 ]]
 command -v pg_dump >/dev/null
