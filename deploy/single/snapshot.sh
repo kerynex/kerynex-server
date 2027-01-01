@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Pack an OFFLINE data tree or recover to a new directory only.
 set -euo pipefail
+# Use the system sync utility even if the service directory comes first.
+export PATH=/usr/bin:/bin
 umask 077
 [[ $# == 4 ]] || { echo 'Usage: snapshot.sh pack OFFLINE_ROOT ARCHIVE RECIPIENT | unpack NEW_ROOT ARCHIVE IDENTITY' >&2; exit 2; }
 mode=$1 root=$2 archive=$3 key=$4
