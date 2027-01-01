@@ -41,7 +41,11 @@ type WebhookConsumer struct {
 // NewWebhookConsumer creates a new webhook consumer.
 func NewWebhookConsumer(pg *pgxpool.Pool) *WebhookConsumer {
 	return &WebhookConsumer{pg: pg,
-		client: &http.Client{Timeout: webhookTimeout},
+		client: &http.Client{
+			Timeout: webhookTimeout,
+			// Only the registered endpoint may receive this signed payload.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
@@ -169,11 +173,12 @@ func (c *WebhookConsumer) deliver(event *natsv1.AgentPushEvent) (int16, error) {
 		if envelope == nil {
 			envelope = event.GetNonSnUpdate().GetMessageEnvelope()
 		}
-		if envelope != nil && c.pg != nil {
-			var current bool
-			if err := c.pg.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_profiles WHERE user_id=$1 AND status=1 AND webhook_url=$2 AND secret_key=$3)", event.AgentUserId, event.WebhookUrl, event.SecretKey).Scan(&current); err != nil || !current {
-				return 0, err
-			}
+		// Queued card actions and membership events can outlive endpoint changes too.
+		var current bool
+		if err := c.pg.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_profiles
+			WHERE user_id=$1 AND status=1 AND delivery_mode=1 AND webhook_url=$2 AND secret_key=$3)`,
+			event.AgentUserId, event.WebhookUrl, event.SecretKey).Scan(&current); err != nil || !current {
+			return 0, err
 		}
 		ok, err := storage.AgentVisible(ctx, c.pg, event.AgentUserId, envelope)
 		if !ok || err != nil {
