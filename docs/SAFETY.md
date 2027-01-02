@@ -3,8 +3,8 @@
 ## 启用前
 
 - 协议依赖 `api.v1.SafetyService` 和 `api.v1.HelpService`。同步升级 API、同步进程、Gateway、Worker、管理程序和客户端。旧客户端缺少授权入口，升级后不能自动把用户消息交给 Agent。
-- 先备份数据库并演练恢复，用目标版本的服务端和现有实例配置执行 `--migrate-postgres`，应用所有待执行的 PostgreSQL 迁移。注销清理需要 000004，任务审批需要 000005，工作区记忆需要 000006，注销回执需要 000007，工单复核和告警需要 000008。确认 `schema_migrations` 记录的版本与目标程序一致，且 `dirty` 为假。消息或同步日志使用 ScyllaDB 时也需要 PostgreSQL。即使未启用 FCM，Worker 也需要访问 PostgreSQL 核验授权。
-- 反向代理按[同版本模板](../deploy/single/nginx.conf.in)配置 SafetyService 和 HelpService，同时核对 TaskService 与 WorkspaceService 的路由。网页只通过同源 HTTPS POST 访问，不缓存响应。禁止记录请求体、验证码和查询回执。注销申请和确认分别复用发码及验证限流，授权复用发送限流。检查实际验证码投递。生产环境禁止固定验证码。切换期间暂停旧进程处理队列，确认旧版投递进程全部退出。
+- 先备份数据库并演练恢复，用目标版本的服务端和现有实例配置执行 `--migrate-postgres`，应用所有待执行的 PostgreSQL 迁移。注销清理需要 000004，任务审批需要 000005，工作区记忆需要 000006，注销回执需要 000007，工单复核和告警需要 000008，输入状态和回执需要 000009。确认 `schema_migrations` 记录的版本与目标程序一致，且 `dirty` 为假。消息或同步日志使用 ScyllaDB 时也需要 PostgreSQL。即使未启用 FCM，Worker 也需要访问 PostgreSQL 核验授权。
+- 反向代理按[同版本模板](../deploy/single/nginx.conf.in)配置 SafetyService 和 HelpService，同时核对 TaskService、WorkspaceService 和 ActivityService 的路由。网页只通过同源 HTTPS POST 访问，不缓存响应。禁止记录请求体、验证码和查询回执。注销申请和确认分别复用发码及验证限流，授权复用发送限流。检查实际验证码投递。生产环境禁止固定验证码。切换期间暂停旧进程处理队列，确认旧版投递进程全部退出。
 - 升级后用隔离账号验证授权前拒绝、授权后投递、撤销后拒绝和管理员恢复权限。回退旧服务会恢复自动投递。降级迁移可能丢失偏好、任务、工单、违规限制和授权记录，无法恢复已注销账号。不要直接回滚正在接收请求的数据库。
 
 ## 最小权限处理

@@ -31,6 +31,8 @@ fi
 request "$site" /api.v1.MessageService/GetThreadHistory 401 \
     -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' \
     -d '{"conversationId":"1","threadRootId":"1"}'
+request "$site" /api.v1.ActivityService/ActivitySettings 401 "$@"
+request "$site" /api.v1.ActivityService/Unknown 404 "$@"
 # Validation precedes authentication. An empty request would only test 400.
 probe_media() {
     request "$site" /api.v1.MediaService/PrepareUpload 401 \
