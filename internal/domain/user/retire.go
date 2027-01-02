@@ -31,6 +31,7 @@ func retire(ctx context.Context, tx pgx.Tx, uid int32) error {
 		"DELETE FROM contacts WHERE user_id=$1 OR contact_user_id=$1",
 		"DELETE FROM blocked_users WHERE user_id=$1 OR blocked_user_id=$1",
 		"DELETE FROM friend_requests WHERE from_user_id=$1 OR to_user_id=$1",
+		"DELETE FROM private_deliveries WHERE author=$1 OR recipient=$1",
 		"DELETE FROM user_conversations WHERE user_id=$1",
 		"DELETE FROM user_message_deltas WHERE user_id=$1",
 		"DELETE FROM user_updates WHERE user_id=$1",
