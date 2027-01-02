@@ -20,6 +20,29 @@ grep -F -A1 'ActivityService/' "$tmp/conf/nginx.conf" | grep -Fq 'limit_req zone
 # Browsing the workspace must never exhaust the shared message send budget.
 grep -F -A1 'WorkspaceService/' "$tmp/conf/nginx.conf" | grep -Fq 'limit_req zone=kerynex_workspace '
 grep -F -A1 'MessageService/SendMessage ' "$tmp/conf/nginx.conf" | grep -Fq 'limit_req zone=kerynex_send '
+# Do not let a cold page load consume the page budget or classify other
+# endpoints as static files based only on their suffix.
+python3 - "$tmp/conf/nginx.conf" <<'PYTHON'
+from pathlib import Path
+import re
+import sys
+
+conf = Path(sys.argv[1]).read_text()
+locations = re.findall(r"^    location ~ (\S+) \{\n(.*?)^    \}", conf, re.M | re.S)
+static = [pattern for pattern, body in locations if "limit_req zone=kerynex_static " in body]
+assert len(static) == 1, "expected a single static route"
+route = re.compile(static[0])
+for path in ("/_next/static/chunks/app/[locale]/page.js", "/_next/static/css/site.css",
+             "/_next/static/media/font.woff2", "/apple-touch-icon.png", "/kerynex.svg",
+             "/favicon.ico", "/llms.txt", "/api-data/api.json", "/api-data/descriptor.json",
+             "/kerynex-context.json"):
+    assert route.match(path), path
+for path in ("/", "/download", "/_next/image", "/_next/static-other/a.js", "/fake.js",
+             "/api-data/private.json", "/releases/android.json", "/api.v1.Test/file.js",
+             "/kerynex-media/photo.png", "/kerynex.svg/extra"):
+    assert not route.match(path), path
+assert "location / {\n        limit_req zone=kerynex_pages burst=40 nodelay;" in conf
+PYTHON
 for method in CreateTask GetTask ListTasks UpdateTask; do
     grep -F 'TaskService' "$tmp/conf/nginx.conf" | grep -Fq "$method"
 done
@@ -56,7 +79,7 @@ reject "$(cat "$tmp/live")
 # configuration file /etc/nginx/conf.d/another.conf:
 server_name $site;"
 zones=$(grep -Eo 'zone=kerynex_[a-z_]+:' "$tmp/conf/nginx.conf" | cut -d= -f2 | tr -d : | sort -u)
-for required in kerynex_verify kerynex_confirm kerynex_large kerynex_workspace kerynex_activity; do grep -Fxq "$required" <<<"$zones"; done
+for required in kerynex_verify kerynex_confirm kerynex_large kerynex_workspace kerynex_activity kerynex_static kerynex_pages; do grep -Fxq "$required" <<<"$zones"; done
 for zone in $zones; do
     reject "limit_req_zone \$remote_addr zone=$zone:128k rate=1r/s;"
 done

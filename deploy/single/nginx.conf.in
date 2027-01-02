@@ -9,6 +9,7 @@ limit_req_zone $server_name zone=kerynex_send:1m rate=5r/s;
 limit_req_zone $server_name zone=kerynex_workspace:1m rate=5r/s;
 limit_req_zone $binary_remote_addr zone=kerynex_activity:1m rate=20r/s;
 limit_req_zone $binary_remote_addr zone=kerynex_pages:1m rate=8r/s;
+limit_req_zone $binary_remote_addr zone=kerynex_static:1m rate=40r/s;
 
 server {
     listen 80;
@@ -151,6 +152,13 @@ server {
     }
     # Keep unlisted Connect methods out of the website fallback.
     location /api.v1. { return 404; }
+    # Only public site files get a separate budget. Keep RSC, image transforms
+    # and release manifests on the page limit regardless of file extension.
+    location ~ ^/(?:_next/static/.+|kerynex\.svg|apple-touch-icon\.png|favicon\.ico|llms\.txt|kerynex-context\.json|api-data/(?:api|descriptor)\.json)$ {
+        if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+        limit_req zone=kerynex_static burst=100 delay=40;
+        proxy_pass http://127.0.0.1:3000;
+    }
     location / {
         limit_req zone=kerynex_pages burst=40 nodelay;
         proxy_pass http://127.0.0.1:3000;
