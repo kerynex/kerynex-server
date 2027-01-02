@@ -196,3 +196,11 @@ go test -tags e2e,storageperf -run '^TestStorageDelivery$' -count=3 -v -timeout 
 ## 验证码与额度回归
 
 在独立的 PostgreSQL 和 Redis 测试实例上设置 `KERYNEX_REACTION_TEST_POSTGRES` 与 `KERYNEX_TEST_REDIS`，测试会创建临时数据库并使用 Redis 的 12 号库。禁止指向线上实例。运行 `go test -race -count=1 ./db/postgres ./internal/domain/auth` 可验证额度并发、失败退款、跨日清理和迁移回退保护。固定验证码只用于隔离开发环境，不可与真实发信渠道共用。普通集成流程还会在每种存储组合上执行额度数据库用例。单机部署请阅读[部署指南](../deploy/single/README.md)。
+
+## 个人跟进与站内提醒
+
+升级前备份 PostgreSQL，暂停旧 worker，使用新版本的 `server --migrate-postgres` 将版本 10 升至 11。确认迁移状态干净，再加载部署模板中的 WorkspaceService 路由并启动匹配版本的 API 和 worker。四种消息与同步存储组合均使用该 PostgreSQL 迁移。回退前停写，恢复同一时间点的数据库、二进制和路由。向下迁移会删除跟进、幂等记录及回帖回执。
+
+沿用现有 worker，每 10 秒领取到期记录，每批至多 128 条，满批后间隔 200 毫秒。重启会补领。按账号查询列表时检查会话成员、静音和消息可见性。监测未领取且已到期的数量、最早到期时间和扫描错误。无需额外定时服务。禁止记录访问令牌、原文或提案。
+
+写操作按账号和请求 UUID 去重，保留至少 24 小时。同一 UUID 只可重试原参数。聊天回复按任务保留发送凭证，确认发送前复查来源、授权及任务版本。API 每 3 秒检查待核对回执，先根据会话、保留编号、发送者、客户端编号和原消息核对存储。未查到记录时，仅在确认后 90 秒内复核任务、版本和授权并使用同一编号重试。之后仅查询投递结果，24 小时后仍不确定的记录保留供人工核对。监测 follow_up_posts 中 message_id 为零的数量及最早创建时间。请勿清除凭证重发。

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	api "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -44,6 +45,49 @@ func TestChatWorkflows(t *testing.T) {
 		_, err := env.Message.GetMessage(ctx, WithAuth(a, &api.GetMessageRequest{ConversationId: group, MessageId: mid}))
 		return err == nil
 	}, 5*time.Second, 50*time.Millisecond)
+	follow := &api.ChangeFollowUpRequest{ConversationId: group, MessageId: mid, Action: "create", DueAt: 1, RequestId: uuid.NewString()}
+	created, e := env.Workspace.ChangeFollowUp(ctx, WithAuth(b, follow))
+	require.NoError(t, e)
+	require.Positive(t, created.Msg.Version)
+	repeated, e := env.Workspace.ChangeFollowUp(ctx, WithAuth(b, follow))
+	require.NoError(t, e)
+	require.Equal(t, created.Msg.Version, repeated.Msg.Version)
+	follow.DueAt++
+	mismatch, e := env.Workspace.ChangeFollowUp(ctx, WithAuth(b, follow))
+	require.NoError(t, e)
+	require.True(t, mismatch.Msg.Conflict)
+	require.Zero(t, mismatch.Msg.Version)
+	follow.DueAt--
+	follow.RequestId = uuid.NewString()
+	followConflict, e := env.Workspace.ChangeFollowUp(ctx, WithAuth(b, follow))
+	require.NoError(t, e)
+	require.True(t, followConflict.Msg.Conflict)
+	followList := func(who, view string) int {
+		page, err := env.Workspace.ListFollowUps(ctx, WithAuth(who, &api.ListFollowUpsRequest{View: view}))
+		require.NoError(t, err)
+		return len(page.Msg.Items)
+	}
+	require.Equal(t, 0, followList(c, ""))
+	require.Equal(t, 1, followList(b, "due"))
+	require.Eventually(t, func() bool { return followList(b, "inbox") == 1 }, 15*time.Second, 500*time.Millisecond)
+	updateFollow := func(action string, due int64) {
+		follow.Action, follow.DueAt, follow.RequestId = action, due, uuid.NewString()
+		next, err := env.Workspace.ChangeFollowUp(ctx, WithAuth(b, follow))
+		require.NoError(t, err)
+		require.False(t, next.Msg.Conflict)
+		follow.Version = next.Msg.Version
+	}
+	follow.Version = created.Msg.Version
+	updateFollow("reschedule", time.Now().Add(time.Hour).UnixMilli())
+	require.Zero(t, followList(b, "inbox"))
+	updateFollow("complete", 0)
+	require.Equal(t, 1, followList(b, "completed"))
+	updateFollow("reopen", 0)
+	require.Equal(t, 1, followList(b, "open"))
+	updateFollow("delete", 0)
+	require.Zero(t, followList(b, ""))
+	follow.Version = 0
+	updateFollow("create", 0)
 	mark := &api.SetMessageMarkRequest{ConversationId: group, MessageId: mid, Kind: "saved", Enabled: true}
 	for range 2 {
 		_, e = env.Workspace.SetMessageMark(ctx, WithAuth(b, mark))
@@ -116,6 +160,7 @@ func TestChatWorkflows(t *testing.T) {
 	_, e = env.Group.LeaveGroup(ctx, WithAuth(b, &api.LeaveGroupRequest{GroupId: gid}))
 	require.NoError(t, e)
 	find(b, 0)
+	require.Zero(t, followList(b, ""))
 	_, e = env.Group.JoinByInvite(ctx, WithAuth(b, join))
 	require.Error(t, e)
 	_, e = env.Workspace.ChatState(ctx, WithAuth(b, draft))

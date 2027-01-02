@@ -46,7 +46,7 @@ func TestPublicRPCPolicy(t *testing.T) {
 		{"Push", "user", "RegisterToken UnregisterToken"},
 		{"Help", "public", "RequestHelpCode SubmitHelp ReadHelp DeleteByEmail"},
 		{"Activity", "user", "SetTyping ConfirmActivity GetReceipts ActivitySettings"},
-		{"Workspace", "user", "FindSources ListRevisions ListMemories SetMemory ForwardMessages SetMessageMark ChatState InboxSettings GetPresence"},
+		{"Workspace", "user", "FindSources ListRevisions ListMemories SetMemory ForwardMessages SetMessageMark ChatState InboxSettings GetPresence ChangeFollowUp ListFollowUps PublishFollowUp"},
 		{"Workspace", "agent", "ReadTaskMemory"},
 		{"Task", "user", "CreateTask"},
 		{"Task", "both", "GetTask ListTasks UpdateTask"},

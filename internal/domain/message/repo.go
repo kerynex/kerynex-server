@@ -30,8 +30,14 @@ func NewRepository(messages storage.Messages, rdb redis.UniversalClient, pg *pgx
 // AllocateMessageID reserves a durable ID before publishing. An abandoned
 // reservation may leave a gap, but another writer must never reuse an ID.
 func (r *Repository) AllocateMessageID(ctx context.Context, conversationID int64) (int64, error) {
+	return r.allocateID(ctx, r.pg, conversationID)
+}
+
+func (r *Repository) allocateID(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, conversationID int64) (int64, error) {
 	var id int64
-	err := r.pg.QueryRow(ctx, `UPDATE message_sequences SET last_id=last_id+1
+	err := db.QueryRow(ctx, `UPDATE message_sequences SET last_id=last_id+1
         WHERE conversation_id=$1 RETURNING last_id`, conversationID).Scan(&id)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return id, err
@@ -46,7 +52,7 @@ func (r *Repository) AllocateMessageID(ctx context.Context, conversationID int64
 	if len(rows) > 0 {
 		persisted = rows[0].MessageId
 	}
-	err = r.pg.QueryRow(ctx, `INSERT INTO message_sequences (conversation_id,last_id)
+	err = db.QueryRow(ctx, `INSERT INTO message_sequences (conversation_id,last_id)
         VALUES ($1,GREATEST($2::bigint, COALESCE((SELECT last_message_id FROM conversations WHERE id=$1),0))+1)
         ON CONFLICT (conversation_id) DO UPDATE SET last_id=GREATEST(message_sequences.last_id+1, EXCLUDED.last_id)
         RETURNING last_id`, conversationID, persisted).Scan(&id)

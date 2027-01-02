@@ -165,12 +165,14 @@ func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessag
 			claim.rootID = target.MessageId
 		}
 	}
-	msgID, err := s.repo.AllocateMessageID(ctx, req.ConversationID)
-	if err != nil {
-		return nil, err
+	msgID, now := req.reservedID, req.reservedAt
+	if msgID == 0 {
+		msgID, err = s.repo.AllocateMessageID(ctx, req.ConversationID)
+		if err != nil {
+			return nil, err
+		}
+		now = time.Now().UnixMilli()
 	}
-
-	now := time.Now().UnixMilli()
 	env := &sharedv1.MessageEnvelope{
 		MessageId:       msgID,
 		ConversationId:  req.ConversationID,
@@ -203,7 +205,11 @@ func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessag
 		infra.ProtoType("event", event),
 	)
 
-	if err := s.pub.PublishMessage(ctx, req.ConversationID, event); err != nil {
+	publish := s.pub.PublishMessage
+	if req.reservedID != 0 {
+		publish = s.pub.PublishReservedReply
+	}
+	if err := publish(ctx, req.ConversationID, event); err != nil {
 		return nil, fmt.Errorf("publish message event: %w", err)
 	}
 
@@ -213,11 +219,13 @@ func (s *Service) SendMessage(ctx context.Context, userID int32, req *SendMessag
 
 // SendMessageParams holds the parameters for SendMessage.
 type SendMessageParams struct {
-	ClientMessageID  int64
-	ConversationID   int64
-	Body             *sharedv1.MessageBody
-	ReplyToMessageID *int64
-	AgentSend        bool
+	// Only the durable follow-up queue may supply an existing reservation.
+	reservedID, reservedAt int64
+	ClientMessageID        int64
+	ConversationID         int64
+	Body                   *sharedv1.MessageBody
+	ReplyToMessageID       *int64
+	AgentSend              bool
 }
 
 func (s *Service) EditMessage(ctx context.Context, userID int32, conversationID, messageID int64, newBody *sharedv1.MessageBody) (int64, error) {

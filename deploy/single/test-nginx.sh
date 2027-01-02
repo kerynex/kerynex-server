@@ -10,7 +10,7 @@ site=im.example.org
 placeholder=/etc/nginx/conf.d/zz-kerynex-tls.conf
 KERYNEX_RUSTFS=1 ./render.sh "$tmp/conf" "$site"
 grep -Fq "GetThreadHistory" "$tmp/conf/nginx.conf"
-for method in FindSources ListRevisions ListMemories SetMemory ReadTaskMemory; do
+for method in PublishFollowUp ChangeFollowUp ListFollowUps FindSources ListRevisions ListMemories SetMemory ReadTaskMemory; do
     grep -F 'WorkspaceService' "$tmp/conf/nginx.conf" | grep -Fq "$method"
 done
 for method in SetTyping ConfirmActivity GetReceipts ActivitySettings; do

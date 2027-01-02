@@ -96,6 +96,8 @@ func initServices(ctx context.Context, d *deps, cfg *config.ServerConfig) (*serv
 		mediaService.CanDownload = msgRepo.CanDownload
 	}
 	outboxCtx, stopOutbox := context.WithCancel(ctx)
+	replyDone := make(chan struct{})
+	go func() { defer close(replyDone); messageSvc.RunFollowUpReconciliation(outboxCtx) }()
 	outboxDone := make(chan struct{})
 	go func() { defer close(outboxDone); messageSvc.RunReactionOutbox(outboxCtx) }()
 	cleanupDone := make(chan struct{})
@@ -114,6 +116,7 @@ func initServices(ctx context.Context, d *deps, cfg *config.ServerConfig) (*serv
 	d.stopBackground = func() {
 		stopOutbox()
 		<-outboxDone
+		<-replyDone
 		<-cleanupDone
 		<-budgetDone
 		<-grantDone

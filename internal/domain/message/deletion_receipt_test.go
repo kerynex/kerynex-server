@@ -73,7 +73,18 @@ func TestDeletionReceipt(t *testing.T) {
 		require.Error(t, h.Auth.DeleteByEmail(ctx, challenge, code))
 		return token
 	}
+	exec(`INSERT INTO follow_ups(user_id,conversation_id,message_id) VALUES (1,3,9),(2,3,9);
+ INSERT INTO follow_up_receipts(user_id,request_id,request_hash,version)
+ SELECT user_id,gen_random_uuid(),'test',version FROM follow_ups`)
+	assertPrivateRows := func(expected int) {
+		t.Helper()
+		var items, receipts int
+		require.NoError(t, pg.QueryRow(ctx, `SELECT (SELECT count(*) FROM follow_ups), (SELECT count(*) FROM follow_up_receipts)`).Scan(&items, &receipts))
+		require.Equal(t, expected, items)
+		require.Equal(t, expected, receipts)
+	}
 	token := web("one@example.org")
+	assertPrivateRows(1)
 	check(strings.Repeat("A", 43), "")
 	check(token, "cleanup_messages")
 	hash := sha256.Sum256([]byte(token))
@@ -101,6 +112,7 @@ func TestDeletionReceipt(t *testing.T) {
 	phone, code := inbox.read(t)
 	check(phone, "")
 	require.NoError(t, h.Auth.DeleteAccount(ctx, actor, ticket, code))
+	assertPrivateRows(0)
 	check(phone, "cleanup_messages")
 	exec("UPDATE account_erasure SET completed_at=now()-interval '31 days' WHERE user_id=1")
 	exec("UPDATE deletion_receipts SET issued_at=now()-interval '31 days' WHERE user_id IS NULL")
