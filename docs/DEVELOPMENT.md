@@ -1,6 +1,6 @@
 # Kerynex Server 本地运行指南
 
-[返回项目首页](../README.md) · [安全报告](../SECURITY.md)
+[返回项目首页](../README.zh-CN.md) · [安全报告](../SECURITY.md)
 
 如果只想修改代码和运行普通单元测试，先按首页构建即可。下列步骤用于连接客户端或运行集成测试。命令均从 `kerynex-server` 根目录执行。
 

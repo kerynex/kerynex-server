@@ -1,6 +1,6 @@
 # 参与 Kerynex Server
 
-从 [README](README.md) 准备本地环境。讨论与评审遵循[行为准则](CODE_OF_CONDUCT.md)。涉及隐私、凭据或安全缺陷时请先阅读[安全报告说明](SECURITY.md)。
+从 [README](README.zh-CN.md) 准备本地环境。讨论与评审遵循[行为准则](CODE_OF_CONDUCT.md)。涉及隐私、凭据或安全缺陷时请先阅读[安全报告说明](SECURITY.md)。
 
 ## 开始前
 
@@ -12,7 +12,7 @@
 
 在 `internal/domain/` 补充正常与异常分支测试。涉及持久化时验证空库初始化和重复执行。修改消息结构时标明协议和客户端影响。集成测试仅允许连接独立测试实例。详见[本地运行指南](docs/DEVELOPMENT.md)。
 
-使用 `gofmt` 格式化改动过的 Go 文件。代码、标识符、注释和日志使用英文。技术说明可以使用中文。新增或修改命令时同步更新 [中文说明](README.md) 和 [English README](README.en.md)。
+使用 `gofmt` 格式化改动过的 Go 文件。代码、标识符、注释和日志使用英文。技术说明可以使用中文。新增或修改命令时同步更新 [中文说明](README.zh-CN.md) 和 [English README](README.md)。
 
 完成 README 中的环境准备后，从本仓库根目录运行与改动相关的检查。
 
