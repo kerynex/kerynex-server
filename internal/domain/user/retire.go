@@ -24,6 +24,9 @@ func retire(ctx context.Context, tx pgx.Tx, uid int32) error {
 		"UPDATE groups SET avatar_url='' WHERE avatar_url IN (SELECT public_url FROM files WHERE uploader_id=$1 AND public_url<>'')",
 		"UPDATE users SET avatar_url='' WHERE avatar_url IN (SELECT public_url FROM files WHERE uploader_id=$1 AND public_url<>'')",
 		"UPDATE media_cleanup SET due_at=now() WHERE reserved_bytes=0 AND file_id IN(SELECT file_id FROM files WHERE uploader_id=$1)",
+		"DELETE FROM message_marks WHERE user_id=$1",
+		"DELETE FROM chat_states WHERE user_id=$1",
+		"DELETE FROM group_invites WHERE issuer=$1",
 		"DELETE FROM scoped_memories WHERE owner_id=$1 OR agent_id=$1",
 		"DELETE FROM agent_tasks WHERE owner_id=$1 OR agent_id=$1",
 		"DELETE FROM agent_grants WHERE owner_id=$1",
@@ -39,7 +42,7 @@ func retire(ctx context.Context, tx pgx.Tx, uid int32) error {
  WHERE reporter=$1 AND EXISTS (SELECT 1 FROM sending_restrictions WHERE case_id=safety_cases.id)`,
 		"DELETE FROM safety_cases WHERE reporter=$1",
 		"DELETE FROM sending_restrictions WHERE user_id=$1",
-		`UPDATE users SET email=NULL,phone=NULL,password_hash=NULL,username='!retired-'||id,nickname='Deleted account',signature='',avatar_url='',retired=true,updated_at=(extract(epoch from now())*1000)::bigint WHERE id=$1`,
+		`UPDATE users SET email=NULL,phone=NULL,password_hash=NULL,username='!retired-'||id,nickname='Deleted account',signature='',avatar_url='',retired=true,inbox_keywords='',presence_since=0,updated_at=(extract(epoch from now())*1000)::bigint WHERE id=$1`,
 	} {
 		if _, err := tx.Exec(ctx, q, uid); err != nil {
 			return err

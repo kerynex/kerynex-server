@@ -17,7 +17,39 @@ import (
 // Workspace uses the same history filters as point reads. No secondary copy of message text.
 type Workspace struct{ Messages *Service }
 
+func mentioned(m *shared.MessageEnvelope, uid int32) bool {
+	entities := m.Body.GetText().GetEntities()
+	if m.Body.GetMarkdown() != nil {
+		entities = m.Body.GetMarkdown().Entities
+	}
+	for _, e := range entities {
+		if a := e.GetMention(); a != nil && e.Type == shared.MessageEntityType_MESSAGE_ENTITY_TYPE_MENTION && (a.UserId == uid || a.IsAll) {
+			return true
+		}
+	}
+	return false
+}
+
+func keywordHit(text, keywords string) bool {
+	text = strings.ToLower(text)
+	for _, k := range strings.FieldsFunc(keywords, func(r rune) bool { return r == ',' || r == '，' || r == '\n' }) {
+		if k = strings.TrimSpace(k); k != "" && strings.Contains(text, strings.ToLower(k)) {
+			return true
+		}
+	}
+	return false
+}
+
 func sourceHit(q *api.FindSourcesRequest, m *shared.MessageEnvelope, read int64, uid int32) *api.SourceHit {
+	if m == nil || m.Body == nil || m.Body.GetRecalled() != nil || m.CreatedAt < q.FromAt || q.UntilAt > 0 && m.CreatedAt >= q.UntilAt {
+		return nil
+	}
+	if q.FilesOnly && m.Body.GetFile() == nil {
+		return nil
+	}
+	if q.View == "mentions" && (m.SenderId == uid || !mentioned(m, uid)) {
+		return nil
+	}
 	if q.SenderId != 0 && m.SenderId != q.SenderId || q.UnreadOnly && (m.MessageId <= read || m.SenderId == uid) {
 		return nil
 	}
@@ -35,6 +67,33 @@ func sourceHit(q *api.FindSourcesRequest, m *shared.MessageEnvelope, read int64,
 		if text == "" {
 			text = m.Body.GetMarkdown().GetRawMarkdown()
 		}
+	}
+	kind := ""
+	switch {
+	case file != nil:
+		kind = "file"
+	case m.Body.GetImage() != nil:
+		kind = "image"
+	case m.Body.GetVideo() != nil:
+		kind = "video"
+	case m.Body.GetAudio() != nil:
+		kind = "audio"
+	}
+	switch q.View {
+	case "media":
+		if kind == "" {
+			return nil
+		}
+	case "image", "audio", "video", "file":
+		if q.View != kind {
+			return nil
+		}
+	}
+	if text == "" && kind != "" && !q.FilesOnly {
+		text = "[" + kind + "]"
+	}
+	if !q.FilesOnly && text == "" && (q.View == "saved" || q.View == "later" || q.View == "pin" || q.View == "threads") {
+		text = m.Body.Type.String()
 	}
 	body := []rune(strings.Join(strings.Fields(text), " "))
 	if len(body) == 0 {
@@ -54,17 +113,26 @@ func sourceHit(q *api.FindSourcesRequest, m *shared.MessageEnvelope, read int64,
 	if end < len(body) {
 		excerpt += "…"
 	}
-	return &api.SourceHit{ConversationId: m.ConversationId, MessageId: m.MessageId, SenderId: m.SenderId, ThreadRootId: root, File: file != nil, Excerpt: excerpt, CreatedAt: m.CreatedAt}
+	return &api.SourceHit{ConversationId: m.ConversationId, MessageId: m.MessageId, SenderId: m.SenderId, ThreadRootId: root, File: file != nil, Excerpt: excerpt, CreatedAt: m.CreatedAt, MessageType: int32(m.Body.Type)}
 }
 
 func (h Workspace) FindSources(ctx context.Context, r *connect.Request[api.FindSourcesRequest]) (*connect.Response[api.FindSourcesResponse], error) {
 	uid := middleware.MustFromContext(ctx).UserID
 	q := r.Msg
 	repo := h.Messages.repo
+	if q.View == "saved" || q.View == "later" || q.View == "pin" {
+		return h.marks(ctx, uid, q)
+	}
+	var keywords string
+	if q.View == "inbox" {
+		if err := repo.pg.QueryRow(ctx, "SELECT inbox_keywords FROM users WHERE id=$1", uid).Scan(&keywords); err != nil {
+			return nil, kxerr.ToConnect(err)
+		}
+	}
 	rows, err := repo.pg.Query(ctx, `SELECT u.conversation_id,u.last_read_message_id FROM user_conversations u JOIN conversations c ON c.id=u.conversation_id
- WHERE u.user_id=$1 AND NOT u.is_deleted AND ($2::bigint=0 OR u.conversation_id=$2)
+ WHERE u.user_id=$1 AND NOT u.is_deleted AND (NOT $4 OR NOT u.is_muted) AND ($2::bigint=0 OR u.conversation_id=$2)
  AND (NOT $3 OR c.last_message_id>u.last_read_message_id)
- ORDER BY c.last_message_time DESC,c.id DESC LIMIT 13`, uid, q.ConversationId, q.UnreadOnly)
+ ORDER BY c.last_message_time DESC,c.id DESC LIMIT 13`, uid, q.ConversationId, q.UnreadOnly, q.View == "inbox")
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
@@ -82,17 +150,48 @@ func (h Workspace) FindSources(ctx context.Context, r *connect.Request[api.FindS
 		if !ok {
 			continue
 		}
-		msgs, err := repo.GetMessageHistory(ctx, uid, ch.Chat, nil, nil, 100)
+		var before *int64
+		if q.BeforeId > 0 {
+			before = &q.BeforeId
+		}
+		msgs, err := repo.GetMessageHistory(ctx, uid, ch.Chat, before, nil, 100)
 		if err != nil {
 			return nil, kxerr.ToConnect(err)
 		}
 		if len(msgs) > 100 {
 			out.Truncated = true
 			msgs = msgs[:100]
+			if q.ConversationId > 0 {
+				out.NextBeforeId = msgs[99].MessageId
+			}
+		}
+		joined := make(map[int64]bool)
+		if q.View == "threads" {
+			for _, m := range msgs {
+				if m.SenderId == uid && m.Body.GetRecalled() == nil {
+					id := m.GetThreadRootId()
+					if id == 0 {
+						id = m.MessageId
+					}
+					joined[id] = true
+				}
+			}
 		}
 		for _, m := range msgs {
+			if q.View == "threads" && (!joined[m.GetThreadRootId()] || m.GetThreadRootId() == 0) {
+				continue
+			}
+			if q.View == "inbox" && (m.SenderId == uid || !(m.MessageId > ch.Read || mentioned(m, uid) || keywordHit(m.Body.GetText().GetText()+m.Body.GetMarkdown().GetRawMarkdown()+m.Body.GetFile().GetFilename(), keywords))) {
+				continue
+			}
 			if hit := sourceHit(q, m, ch.Read, uid); hit != nil {
+				if q.ConversationId > 0 && len(out.Hits) == 50 {
+					out.Truncated = true
+					out.NextBeforeId = out.Hits[49].MessageId
+					return connect.NewResponse(out), nil
+				}
 				out.Hits = append(out.Hits, hit)
+				delete(joined, hit.ThreadRootId)
 			}
 		}
 	}
@@ -100,6 +199,39 @@ func (h Workspace) FindSources(ctx context.Context, r *connect.Request[api.FindS
 	if len(out.Hits) > 50 {
 		out.Truncated = true
 		out.Hits = out.Hits[:50]
+	}
+	return connect.NewResponse(out), nil
+}
+
+// Marks never cache a body. Rehydrate through the caller's current visibility filter.
+func (h Workspace) marks(ctx context.Context, uid int32, q *api.FindSourcesRequest) (*connect.Response[api.FindSourcesResponse], error) {
+	repo := h.Messages.repo
+	rows, err := repo.pg.Query(ctx, `SELECT m.conversation_id,m.message_id,u.last_read_message_id FROM message_marks m JOIN user_conversations u USING(user_id,conversation_id)
+ WHERE m.user_id=$1 AND m.kind=$2 AND NOT u.is_deleted AND ($3::bigint=0 OR m.conversation_id=$3) AND ($4::bigint=0 OR m.message_id<$4)
+ ORDER BY CASE WHEN $3=0 THEN m.created_at END DESC,m.message_id DESC LIMIT 51`, uid, q.View, q.ConversationId, q.BeforeId)
+	if err != nil {
+		return nil, kxerr.ToConnect(err)
+	}
+	type mark struct{ Chat, ID, Read int64 }
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[mark])
+	if err != nil {
+		return nil, kxerr.ToConnect(err)
+	}
+	out := &api.FindSourcesResponse{Truncated: len(items) > 50}
+	if out.Truncated && q.ConversationId != 0 {
+		out.NextBeforeId = items[49].ID
+	}
+	for _, item := range items[:min(len(items), 50)] {
+		m, e := h.Messages.GetMessage(ctx, uid, item.Chat, item.ID)
+		if errors.Is(e, kxerr.ErrMessageNotFound) || errors.Is(e, kxerr.ErrNotConversationMember) {
+			continue
+		}
+		if e != nil {
+			return nil, kxerr.ToConnect(e)
+		}
+		if hit := sourceHit(q, m, item.Read, uid); hit != nil {
+			out.Hits = append(out.Hits, hit)
+		}
 	}
 	return connect.NewResponse(out), nil
 }

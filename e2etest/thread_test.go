@@ -51,6 +51,15 @@ func TestThreadHistory(t *testing.T) {
 	require.Equal(t, r, nested.GetThreadRootId())
 	require.True(t, proto.Equal(nested, send(ta, 14, &first.MessageId, 0)))
 	last := send(ta, 15, &r, 0)
+	for token, want := range map[string]int{ta: 1, tb: 0} {
+		res, err := env.Workspace.FindSources(ctx, WithAuth(token, &apiv1.FindSourcesRequest{ConversationId: conv, View: "threads"}))
+		require.NoError(t, err)
+		require.Len(t, res.Msg.Hits, want)
+		if want > 0 {
+			require.Equal(t, r, res.Msg.Hits[0].ThreadRootId)
+			require.Equal(t, last.MessageId, res.Msg.Hits[0].MessageId)
+		}
+	}
 	fetch := func(token string, q *apiv1.GetThreadHistoryRequest) *apiv1.GetThreadHistoryResponse {
 		t.Helper()
 		q.ConversationId, q.ThreadRootId = conv, r

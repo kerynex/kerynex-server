@@ -17,8 +17,8 @@ require (
 	github.com/gocql/gocql v1.7.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.1
-	github.com/kerynex/kerynex-proto v0.4.0
-	github.com/kerynex/kerynex-x v0.4.0
+	github.com/kerynex/kerynex-proto v0.5.0
+	github.com/kerynex/kerynex-x v0.5.0
 	github.com/minio/minio-go/v7 v7.0.100
 	github.com/nats-io/nats.go v1.50.0
 	github.com/nyaruka/phonenumbers v1.7.1

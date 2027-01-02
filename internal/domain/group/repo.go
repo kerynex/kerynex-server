@@ -17,11 +17,12 @@ type Repository interface {
 	CreateGroup(ctx context.Context, g *model.Group) (int32, error)
 	FindGroupByID(ctx context.Context, id int32) (*model.Group, error)
 	UpdateGroupStatus(ctx context.Context, id int32, status sharedv1.GroupStatus) error
-	UpdateGroupName(ctx context.Context, id int32, name string) error
-	UpdateGroupAvatar(ctx context.Context, id int32, avatarURL string) error
-	UpdateGroupDescription(ctx context.Context, id int32, description string) error
+	UpdateManagedField(ctx context.Context, gid, uid int32, field, value string) (sharedv1.MemberRole, error)
 
-	AddMember(ctx context.Context, m *model.GroupMember) error
+	SetAdmin(context.Context, int32, int32, int32, bool) error
+	IssueInvite(context.Context, int32, int32, []byte) (int64, error)
+	Redeem(context.Context, int32, []byte, int32) (*model.GroupMember, int32, error)
+	AddMember(ctx context.Context, m *model.GroupMember, inviter, limit int32) error
 	FindMember(ctx context.Context, groupID, userID int32) (*model.GroupMember, error)
 	RemoveMember(ctx context.Context, member *model.GroupMember) (bool, error)
 	RemoveAllMembers(ctx context.Context, groupID int32) error
@@ -80,31 +81,42 @@ func (r *PGRepo) UpdateGroupStatus(ctx context.Context, id int32, status sharedv
 	return err
 }
 
-func (r *PGRepo) UpdateGroupName(ctx context.Context, id int32, name string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE groups SET name = $1, updated_at = $2 WHERE id = $3`, name, time.Now().UnixMilli(), id)
-	return err
+func (r *PGRepo) UpdateManagedField(ctx context.Context, gid, uid int32, field, value string) (sharedv1.MemberRole, error) {
+	var role sharedv1.MemberRole
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		role, err = lockManager(ctx, tx, gid, uid)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE groups SET
+ name=CASE WHEN $2='name' THEN $3::text ELSE name END,
+ avatar_url=CASE WHEN $2='avatar' THEN $3::text ELSE avatar_url END,
+ description=CASE WHEN $2='description' THEN $3::text ELSE description END,
+ updated_at=$4 WHERE id=$1`, gid, field, value, time.Now().UnixMilli())
+		return err
+	})
+	return role, err
 }
 
-func (r *PGRepo) UpdateGroupAvatar(ctx context.Context, id int32, avatarURL string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE groups SET avatar_url = $1, updated_at = $2 WHERE id = $3`, avatarURL, time.Now().UnixMilli(), id)
-	return err
-}
-
-func (r *PGRepo) UpdateGroupDescription(ctx context.Context, id int32, description string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE groups SET description = $1, updated_at = $2 WHERE id = $3`, description, time.Now().UnixMilli(), id)
-	return err
-}
-
-func (r *PGRepo) AddMember(ctx context.Context, m *model.GroupMember) error {
-	_, err := r.pool.Exec(ctx, `
+func (r *PGRepo) AddMember(ctx context.Context, m *model.GroupMember, inviter, limit int32) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := lockManager(ctx, tx, m.GroupID, inviter); err != nil {
+			return err
+		}
+		if err := lockCapacity(ctx, tx, m.GroupID, limit); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
 		INSERT INTO group_members (group_id, user_id, member_type, role, joined_at)
 		VALUES ($1, $2, $3, $4, $5)`,
-		m.GroupID, m.UserID, m.MemberType, m.Role, m.JoinedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("add member: %w", err)
-	}
-	return nil
+			m.GroupID, m.UserID, m.MemberType, m.Role, m.JoinedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("add member: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *PGRepo) FindMember(ctx context.Context, groupID, userID int32) (*model.GroupMember, error) {

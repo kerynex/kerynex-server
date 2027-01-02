@@ -44,6 +44,9 @@ return 0`)
 
 func (c *Conn) renewLease(ctx context.Context) bool {
 	n, err := renew.Run(ctx, c.rdb, []string{c.onlineKey()}, c.owner, heartbeatTTL.Milliseconds()).Int()
+	if err == nil && n == 1 && !c.isAgent {
+		_ = c.rdb.Set(ctx, session.LastSeenKey(c.userID), time.Now().UnixMilli(), 7*24*time.Hour).Err()
+	}
 	return err == nil && n == 1
 }
 func (c *Conn) releaseLease(ctx context.Context) {

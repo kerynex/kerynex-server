@@ -19,6 +19,8 @@ type Store struct {
 
 func Key(hash string) string { return "session:" + hash }
 
+func LastSeenKey(uid int32) string { return fmt.Sprintf("last-seen:%d", uid) }
+
 // OnlineKey isolates presence across successive logins on the same device.
 func OnlineKey(uid int32, deviceID, sessionID string) string {
 	return fmt.Sprintf("conn:%d:%s:%s", uid, sessionID, deviceID)
