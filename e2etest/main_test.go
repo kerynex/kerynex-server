@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 	env = &Env{
 		Help:         apiv1connect.NewHelpServiceClient(c, addr, options...),
 		Tasks:        apiv1connect.NewTaskServiceClient(c, addr, options...),
+		Activity:     apiv1connect.NewActivityServiceClient(c, addr, options...),
 		Workspace:    apiv1connect.NewWorkspaceServiceClient(c, addr, options...),
 		Safety:       apiv1connect.NewSafetyServiceClient(c, addr, options...),
 		Auth:         apiv1connect.NewAuthServiceClient(c, addr, options...),

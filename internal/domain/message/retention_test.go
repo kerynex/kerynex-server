@@ -14,7 +14,7 @@ func privacyFixture(t *testing.T) (*Service, context.Context) {
 	t.Helper()
 	s, ctx := reactionTestService(t)
 	pool := s.repo.pg
-	for _, name := range []string{"000002_threads", "000003_safety", "000004_erasure", "000005_tasks", "000006_memories", "000007_deletion_receipts", "000008_case_review"} {
+	for _, name := range []string{"000002_threads", "000003_safety", "000004_erasure", "000005_tasks", "000006_memories", "000007_deletion_receipts", "000008_case_review", "000009_activity"} {
 		sql, err := os.ReadFile("../../../db/postgres/migrations/" + name + ".up.sql")
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, string(sql))
