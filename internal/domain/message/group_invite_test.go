@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	kxerr "github.com/kerynex/kerynex-proto/errors"
+	shared "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 	"github.com/kerynex/kerynex-server/internal/domain/group"
 	"github.com/stretchr/testify/require"
 )
@@ -19,6 +20,12 @@ func TestInviteLifecycle(t *testing.T) {
  VALUES(3,'user3',1,1,1),(4,'user4',1,1,1)`)
 	require.NoError(t, err)
 	require.NoError(t, repo.SetAdmin(ctx, 123, 1, 2, true))
+	role, err := repo.UpdateManagedField(ctx, 123, 2, "name", "managed")
+	require.NoError(t, err)
+	require.Equal(t, shared.MemberRole_MEMBER_ROLE_ADMIN, role)
+	g, err := repo.FindGroupByID(ctx, 123)
+	require.NoError(t, err)
+	require.Equal(t, "managed", g.Name)
 	issue := func(d string) {
 		expires, err := repo.IssueInvite(ctx, 123, 2, []byte(d))
 		require.NoError(t, err)
@@ -36,6 +43,8 @@ func TestInviteLifecycle(t *testing.T) {
 	denied("two")
 	issue("three")
 	require.NoError(t, repo.SetAdmin(ctx, 123, 1, 2, false))
+	_, err = repo.UpdateManagedField(ctx, 123, 2, "description", "denied")
+	require.ErrorIs(t, err, kxerr.ErrNotGroupOwner)
 	require.NoError(t, repo.SetAdmin(ctx, 123, 1, 2, true))
 	denied("three")
 	issue("four")

@@ -97,6 +97,13 @@ cqlsh -k kerynex -f db/scylla/migrations/000002_threads.up.cql
 
 [ScyllaDB 初始化文件](../db/scylla/init.cql) 创建键空间，[建表脚本](../db/scylla/migrations/000001_init.up.cql) 创建表和视图。不要在已有数据的集群上直接套用这套空库流程。
 
+### 从 v0.4.0 升级至 v0.5.0
+
+1. 核对目标库和当前迁移版本，备份 PostgreSQL，暂停写入并停止旧进程。使用 v0.5.0 的 `server --config <配置路径> --migrate-postgres`。所有消息和同步日志组合都需要这一步，ScyllaDB 无新增迁移。
+2. 执行 `SELECT version, dirty FROM public.schema_migrations`，确认版本 10 且 dirty 为 false。新表保存个人标记、草稿和邀请摘要。在线共享默认关闭。
+3. 使用配套的单机代理模板放行新增的 WorkspaceService 和 GroupService 路径，更新服务并测试转发、管理员权限、草稿版本冲突和关闭在线共享。旧服务无法响应新增接口。
+4. 如需回退，先暂停新写入。恢复数据库备份会丢失备份后的修改，执行降级脚本会移除个人标记、草稿、关键词、在线共享设置和群邀请。回退至不识别管理员角色的旧版本前，先用 v0.5.0 取消管理员授权。
+
 ### 从 v0.3.0 升级至 v0.4.0
 
 1. 记录当前程序、配置与数据库版本，先演练恢复。暂停写入，排空队列，停止旧服务，备份 PostgreSQL、使用中的 ScyllaDB 和附件。单机初始化脚本只用于空环境。请保留现有凭据和存储组合。

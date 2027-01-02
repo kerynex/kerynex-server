@@ -68,13 +68,32 @@ func (r *PGRepo) SetAdmin(ctx context.Context, gid, owner, uid int32, admin bool
 	})
 }
 
+// Serialize permission changes, group edits and new invitations on the group row.
+func lockManager(ctx context.Context, tx pgx.Tx, gid, uid int32) (shared.MemberRole, error) {
+	var status int32
+	err := tx.QueryRow(ctx, "SELECT status FROM groups WHERE id=$1 FOR UPDATE", gid).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, kxerr.ErrGroupNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if status != 1 {
+		return 0, kxerr.ErrGroupDissolved
+	}
+	var role shared.MemberRole
+	err = tx.QueryRow(ctx, `SELECT role FROM group_members WHERE group_id=$1 AND user_id=$2 AND role IN(1,3) FOR SHARE`, gid, uid).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, kxerr.ErrNotGroupOwner
+	}
+	return role, err
+}
+
 func (r *PGRepo) IssueInvite(ctx context.Context, gid, uid int32, digest []byte) (int64, error) {
 	var expires int64
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		var id int32
-		if e := tx.QueryRow(ctx, `SELECT g.id FROM groups g JOIN group_members m ON g.id=m.group_id
- WHERE g.id=$1 AND g.status=1 AND m.user_id=$2 AND m.role IN(1,3) FOR UPDATE OF g,m`, gid, uid).Scan(&id); e != nil {
-			return kxerr.ErrNotGroupOwner
+		if _, e := lockManager(ctx, tx, gid, uid); e != nil {
+			return e
 		}
 		if digest == nil {
 			_, e := tx.Exec(ctx, "DELETE FROM group_invites WHERE group_id=$1", gid)
