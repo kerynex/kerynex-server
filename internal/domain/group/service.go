@@ -208,7 +208,7 @@ func operatorMemberInfo(ownerID int32) *sharedv1.MemberInfo {
 }
 
 func (s *Service) UpdateGroupName(ctx context.Context, groupID, userID int32, name string) error {
-	if _, err := s.requireOwner(ctx, groupID, userID); err != nil {
+	if _, err := s.requireManager(ctx, groupID, userID); err != nil {
 		return err
 	}
 	if err := s.groups.UpdateGroupName(ctx, groupID, name); err != nil {
@@ -224,7 +224,7 @@ func (s *Service) UpdateGroupName(ctx context.Context, groupID, userID int32, na
 }
 
 func (s *Service) UpdateGroupAvatar(ctx context.Context, groupID, userID int32, avatarURL string) error {
-	if _, err := s.requireOwner(ctx, groupID, userID); err != nil {
+	if _, err := s.requireManager(ctx, groupID, userID); err != nil {
 		return err
 	}
 	if err := s.groups.UpdateGroupAvatar(ctx, groupID, avatarURL); err != nil {
@@ -240,7 +240,7 @@ func (s *Service) UpdateGroupAvatar(ctx context.Context, groupID, userID int32, 
 }
 
 func (s *Service) UpdateGroupDescription(ctx context.Context, groupID, userID int32, description string) error {
-	if _, err := s.requireOwner(ctx, groupID, userID); err != nil {
+	if _, err := s.requireManager(ctx, groupID, userID); err != nil {
 		return err
 	}
 	if err := s.groups.UpdateGroupDescription(ctx, groupID, description); err != nil {
@@ -256,7 +256,7 @@ func (s *Service) UpdateGroupDescription(ctx context.Context, groupID, userID in
 }
 
 func (s *Service) InviteMembers(ctx context.Context, groupID, inviterID int32, memberIDs []int32) error {
-	if _, err := s.requireOwner(ctx, groupID, inviterID); err != nil {
+	if _, err := s.requireManager(ctx, groupID, inviterID); err != nil {
 		return err
 	}
 
@@ -330,12 +330,17 @@ func (s *Service) InviteMembers(ctx context.Context, groupID, inviterID int32, m
 			Role:       sharedv1.MemberRole_MEMBER_ROLE_MEMBER,
 			JoinedAt:   now,
 		}
-		if err = s.groups.AddMember(ctx, gm); err != nil {
+		if err = s.groups.AddMember(ctx, gm, s.maxMembers); err != nil {
 			return err
 		}
 		added = append(added, gm)
 	}
 
+	s.publishJoined(ctx, groupID, inviterID, added)
+	return nil
+}
+
+func (s *Service) publishJoined(ctx context.Context, groupID, inviterID int32, added []*model.GroupMember) {
 	if len(added) > 0 {
 		// Look up inviter's member record for MemberInfo.
 		inviterMember, _ := s.groups.FindMember(ctx, groupID, inviterID)
@@ -351,7 +356,6 @@ func (s *Service) InviteMembers(ctx context.Context, groupID, inviterID int32, m
 			},
 		})
 	}
-	return nil
 }
 
 // Only the request that deletes the membership may publish a departure.

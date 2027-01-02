@@ -21,7 +21,10 @@ type Repository interface {
 	UpdateGroupAvatar(ctx context.Context, id int32, avatarURL string) error
 	UpdateGroupDescription(ctx context.Context, id int32, description string) error
 
-	AddMember(ctx context.Context, m *model.GroupMember) error
+	SetAdmin(context.Context, int32, int32, int32, bool) error
+	IssueInvite(context.Context, int32, int32, []byte) (int64, error)
+	Redeem(context.Context, int32, []byte, int32) (*model.GroupMember, int32, error)
+	AddMember(ctx context.Context, m *model.GroupMember, limit int32) error
 	FindMember(ctx context.Context, groupID, userID int32) (*model.GroupMember, error)
 	RemoveMember(ctx context.Context, member *model.GroupMember) (bool, error)
 	RemoveAllMembers(ctx context.Context, groupID int32) error
@@ -95,16 +98,21 @@ func (r *PGRepo) UpdateGroupDescription(ctx context.Context, id int32, descripti
 	return err
 }
 
-func (r *PGRepo) AddMember(ctx context.Context, m *model.GroupMember) error {
-	_, err := r.pool.Exec(ctx, `
+func (r *PGRepo) AddMember(ctx context.Context, m *model.GroupMember, limit int32) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockCapacity(ctx, tx, m.GroupID, limit); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
 		INSERT INTO group_members (group_id, user_id, member_type, role, joined_at)
 		VALUES ($1, $2, $3, $4, $5)`,
-		m.GroupID, m.UserID, m.MemberType, m.Role, m.JoinedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("add member: %w", err)
-	}
-	return nil
+			m.GroupID, m.UserID, m.MemberType, m.Role, m.JoinedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("add member: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *PGRepo) FindMember(ctx context.Context, groupID, userID int32) (*model.GroupMember, error) {
