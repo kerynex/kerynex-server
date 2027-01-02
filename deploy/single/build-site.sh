@@ -30,3 +30,5 @@ docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp/k
 '
 cd - >/dev/null
 cp -R "$tmp/site/.next/standalone" "$out"
+# Required by the website unit's ReadWritePaths before the process starts.
+mkdir -p "$out/.next/cache"

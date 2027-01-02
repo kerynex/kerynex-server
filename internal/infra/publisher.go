@@ -65,12 +65,19 @@ func (p *Publisher) PublishAgentPush(ctx context.Context, agentUserID int32, eve
 	return p.publish(ctx, fmt.Sprintf("push.agent.%d", agentUserID), event)
 }
 
-func (p *Publisher) publish(ctx context.Context, subject string, msg proto.Message) error {
+// PublishReservedReply suppresses duplicate submissions when JetStream accepted
+// the original event but the publisher lost its acknowledgement.
+func (p *Publisher) PublishReservedReply(ctx context.Context, conversationID int64, event *natsv1.MessageEvent) error {
+	key := fmt.Sprintf("follow:%d:%d", conversationID, event.Envelope.MessageId)
+	return p.publish(ctx, fmt.Sprintf("msg.%d", conversationID), event, nats.MsgId(key))
+}
+
+func (p *Publisher) publish(ctx context.Context, subject string, msg proto.Message, opts ...nats.PubOpt) error {
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("marshal event for %s: %w", subject, err)
 	}
-	ack, err := p.js.Publish(subject, data, nats.Context(ctx))
+	ack, err := p.js.Publish(subject, data, append(opts, nats.Context(ctx))...)
 	if err != nil {
 		kxlog.Error("nats publish failed",
 			zap.String("subject", subject),

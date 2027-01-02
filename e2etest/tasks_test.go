@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	api "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	shared "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
@@ -42,6 +43,24 @@ func TestTaskApproval(t *testing.T) {
 		}
 		return e == nil
 	}, 5*time.Second, 100*time.Millisecond)
+	follow := &api.ChangeFollowUpRequest{Action: "create", RequestId: uuid.NewString(), ConversationId: conv, MessageId: mid}
+	saved, err := env.Workspace.ChangeFollowUp(ctx, WithAuth(owner, follow))
+	require.NoError(t, err)
+	follow.Version = saved.Msg.Version
+	follow.Action, follow.RequestId, follow.GrantId = "delegate", uuid.NewString(), grant
+	_, err = env.Workspace.ChangeFollowUp(ctx, WithAuth(other, follow))
+	require.Error(t, err)
+	for range 2 {
+		linked, e := env.Workspace.ChangeFollowUp(ctx, WithAuth(owner, follow))
+		require.NoError(t, e)
+		require.False(t, linked.Msg.Conflict)
+	}
+	items, err := env.Workspace.ListFollowUps(ctx, WithAuth(owner, &api.ListFollowUpsRequest{}))
+	require.NoError(t, err)
+	require.Len(t, items.Msg.Items, 1)
+	require.Equal(t, grant, items.Msg.Items[0].TaskId)
+	_, err = env.Workspace.ListFollowUps(ctx, WithAuth(bot, &api.ListFollowUpsRequest{}))
+	require.Error(t, err)
 	create, err := env.Tasks.CreateTask(ctx, WithAuth(owner, &api.CreateTaskRequest{GrantId: grant}))
 	require.NoError(t, err)
 	task := create.Msg.Task
@@ -173,12 +192,23 @@ func TestTaskApproval(t *testing.T) {
 	// Exercise each terminal path even if cancellation wins the race above.
 	_, err = env.Workspace.ReadTaskMemory(ctx, WithAuth(bot, &api.ReadTaskMemoryRequest{TaskId: grant}))
 	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	for _, terminal := range []api.TaskState{api.TaskState_TASK_STATE_SUCCEEDED, api.TaskState_TASK_STATE_CANCELLED, api.TaskState_TASK_STATE_REJECTED, api.TaskState_TASK_STATE_EXPIRED, api.TaskState_TASK_STATE_REVOKED} {
+	for index, terminal := range []api.TaskState{api.TaskState_TASK_STATE_SUCCEEDED, api.TaskState_TASK_STATE_SUCCEEDED, api.TaskState_TASK_STATE_CANCELLED, api.TaskState_TASK_STATE_REJECTED, api.TaskState_TASK_STATE_EXPIRED, api.TaskState_TASK_STATE_REVOKED} {
 		g, err := env.Safety.GrantAgentAccess(ctx, WithAuth(owner, &api.GrantAgentAccessRequest{
 			ConversationId: conv, MessageId: mid, AgentId: aid, TtlSeconds: 3600,
 		}))
 		require.NoError(t, err)
 		grant = g.Msg.Grant.GrantId
+		current, err := env.Workspace.ListFollowUps(ctx, WithAuth(owner, &api.ListFollowUpsRequest{}))
+		require.NoError(t, err)
+		require.Len(t, current.Msg.Items, 1)
+		update := func(action string, v, linked int64) int64 {
+			change, e := env.Workspace.ChangeFollowUp(ctx, WithAuth(owner, &api.ChangeFollowUpRequest{ConversationId: conv, MessageId: mid, Action: action, Version: v, GrantId: linked, RequestId: uuid.NewString()}))
+			require.NoError(t, e)
+			require.False(t, change.Msg.Conflict)
+			return change.Msg.Version
+		}
+		update("delete", current.Msg.Items[0].Version, 0)
+		linked := update("delegate", update("create", 0, 0), grant)
 		created, err := env.Tasks.CreateTask(ctx, WithAuth(owner, &api.CreateTaskRequest{GrantId: grant}))
 		require.NoError(t, err)
 		task = created.Msg.Task
@@ -216,6 +246,71 @@ func TestTaskApproval(t *testing.T) {
 		got, err := env.Tasks.GetTask(ctx, WithAuth(owner, &api.GetTaskRequest{TaskId: grant}))
 		require.NoError(t, err)
 		require.Equal(t, terminal, got.Msg.Task.State)
+		send := &api.PublishFollowUpRequest{ConversationId: conv, MessageId: mid, Version: linked, TaskId: grant, TaskVersion: got.Msg.Task.Version, Confirm: true}
+		_, err = env.Workspace.PublishFollowUp(ctx, WithAuth(other, send))
+		require.Error(t, err)
+		// In the second success case the API crashed after committing its
+		// reservation and before sending anything. Recovery must use that ID.
+		var recovered int64
+		if dsn := os.Getenv("KERYNEX_REACTION_TEST_POSTGRES"); index == 1 && dsn != "" {
+			db, e := pgx.Connect(ctx, dsn)
+			require.NoError(t, e)
+			defer func() { _ = db.Close(ctx) }()
+			require.NoError(t, db.QueryRow(ctx, `WITH seq AS (
+ UPDATE message_sequences SET last_id=last_id+1 WHERE conversation_id=$1 RETURNING last_id)
+ INSERT INTO follow_up_posts (task_id,source_id,follow_version,task_version,reserved_id,client_id,created_at,retry_at)
+ SELECT $2,$3,$4,$5,last_id,888888,floor(extract(epoch from now())*1000)::bigint,now() FROM seq
+ RETURNING reserved_id`, conv, grant, mid, linked, got.Msg.Task.Version).Scan(&recovered))
+			require.Eventually(t, func() bool {
+				row, e := env.Workspace.ListFollowUps(ctx, WithAuth(owner, &api.ListFollowUpsRequest{}))
+				return e == nil && len(row.Msg.Items) == 1 && row.Msg.Items[0].PublishedMessageId == recovered
+			}, 12*time.Second, 250*time.Millisecond)
+		}
+		res, err := env.Workspace.PublishFollowUp(ctx, WithAuth(owner, send))
+		if terminal == api.TaskState_TASK_STATE_SUCCEEDED {
+			require.NoError(t, err)
+			require.Positive(t, res.Msg.MessageId)
+			if recovered > 0 {
+				require.Equal(t, recovered, res.Msg.MessageId)
+			}
+			retry, err := env.Workspace.PublishFollowUp(ctx, WithAuth(owner, send))
+			require.NoError(t, err)
+			require.Equal(t, res.Msg.MessageId, retry.Msg.MessageId)
+			require.Eventually(t, func() bool {
+				message, e := env.Message.GetMessage(ctx, WithAuth(other, &api.GetMessageRequest{ConversationId: conv, MessageId: res.Msg.MessageId}))
+				return e == nil && message.Msg.Message.GetThreadRootId() == mid && message.Msg.Message.Body.GetText().GetText() == "confirm"
+			}, 5*time.Second, 100*time.Millisecond)
+			// Simulate loss of the API receipt after durable delivery.
+			if dsn := os.Getenv("KERYNEX_REACTION_TEST_POSTGRES"); dsn != "" {
+				db, e := pgx.Connect(ctx, dsn)
+				require.NoError(t, e)
+				defer func() { _ = db.Close(ctx) }()
+				_, e = db.Exec(ctx, "UPDATE follow_up_posts SET message_id=0,retry_at=now()+interval '1 hour' WHERE task_id=$1", grant)
+				require.NoError(t, e)
+				pending, e := env.Workspace.PublishFollowUp(ctx, WithAuth(owner, send))
+				require.NoError(t, e)
+				require.Zero(t, pending.Msg.MessageId)
+				view := func() *api.FollowUp {
+					page, e := env.Workspace.ListFollowUps(ctx, WithAuth(owner, &api.ListFollowUpsRequest{}))
+					if e != nil || len(page.Msg.Items) != 1 {
+						return nil
+					}
+					return page.Msg.Items[0]
+				}
+				require.True(t, view().GetPublicationPending())
+				_, e = db.Exec(ctx, "UPDATE follow_up_posts SET retry_at=now() WHERE task_id=$1", grant)
+				require.NoError(t, e)
+				require.Eventually(t, func() bool {
+					row := view()
+					return !row.GetPublicationPending() && row.GetPublishedMessageId() == res.Msg.MessageId
+				}, 12*time.Second, 300*time.Millisecond)
+				page, e := env.Message.GetThreadHistory(ctx, WithAuth(other, &api.GetThreadHistoryRequest{ConversationId: conv, ThreadRootId: mid}))
+				require.NoError(t, e)
+				require.Len(t, page.Msg.Replies, index+1)
+			}
+		} else {
+			require.Error(t, err)
+		}
 		if terminal == api.TaskState_TASK_STATE_SUCCEEDED {
 			checkDelivery(1, got.Msg.Task.ResultId)
 		} else {

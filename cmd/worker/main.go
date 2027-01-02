@@ -76,6 +76,7 @@ func run(cmd *cobra.Command, _ []string) error {
 		kxlog.Info("FCM offline push consumer disabled")
 	}
 
+	go worker.RunReminders(ctx, d.PG)
 	healthSrv, _ := infra.StartHealthServer(cfg.Health)
 
 	<-ctx.Done()

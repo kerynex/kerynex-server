@@ -203,10 +203,10 @@ github.com/kaptinlin/jsonschema v0.7.7 h1:41BlQJ9dskH0oE5DSzBUrl/w4JQYIr6N6L0B5G
 github.com/kaptinlin/jsonschema v0.7.7/go.mod h1:rKjWfyySHSxAD7Li2ctYkPlOu960igoKBvZ2ADRtd5Q=
 github.com/kaptinlin/messageformat-go v0.4.19 h1:A5kuuZ1ybXDQ7kD1aoEWGAOemX7hLsMY0yolgSbgpRI=
 github.com/kaptinlin/messageformat-go v0.4.19/go.mod h1:utSDTfiXTxl66OC5RIEuObLH7Ue3YjbA2X86SYMBYWg=
-github.com/kerynex/kerynex-proto v0.5.0 h1:Yg5CBsL83Mk5DjxvDeZpYrAw3NBKXIhvhFXZlyon3rs=
-github.com/kerynex/kerynex-proto v0.5.0/go.mod h1:jvtfn8dQAs1iheXDd/vE6/epMzK4K3GvJnCj3tyUcbA=
-github.com/kerynex/kerynex-x v0.5.0 h1:cXeg4Wq2Efy6KkXIYK0u83KWElVQ/tO2VCzR9t/EWA0=
-github.com/kerynex/kerynex-x v0.5.0/go.mod h1:M25Ko9KY5W0MkKGyMV0RPHP61atsw5ZJBTCWWpCs63o=
+github.com/kerynex/kerynex-proto v0.6.0 h1:5bZHoTWpUMQJRMgdClxbzUnYL4uGJ2PMvVXV0+7AvCU=
+github.com/kerynex/kerynex-proto v0.6.0/go.mod h1:jvtfn8dQAs1iheXDd/vE6/epMzK4K3GvJnCj3tyUcbA=
+github.com/kerynex/kerynex-x v0.6.0 h1:X2yOVkjDmdftwwfN4NV7FZ9ywGZuIi1wRmHhCW3lEBw=
+github.com/kerynex/kerynex-x v0.6.0/go.mod h1:89Sqt8QmeF+TEmJwyxDMPun+aXcwyjXV6dOJKbajlEc=
 github.com/klauspost/compress v1.18.5 h1:/h1gH5Ce+VWNLSWqPzOVn6XBO+vJbCNGvjoaGBFW2IE=
 github.com/klauspost/compress v1.18.5/go.mod h1:cwPg85FWrGar70rWktvGQj8/hthj3wpl0PGDogxkrSQ=
 github.com/klauspost/cpuid/v2 v2.0.1/go.mod h1:FInQzS24/EEf25PyTYn52gqo7WaD8xa0213Md/qVLRg=

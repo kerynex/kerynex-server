@@ -95,28 +95,31 @@ func (h Tasks) CreateTask(ctx context.Context, r *connect.Request[api.CreateTask
 		if err != nil {
 			return err
 		}
-		now, err := taskTime(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if t == nil || t.OwnerId != uid || t.ExpiresAt <= now {
-			return kxerr.ErrGrantDenied
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO agent_tasks(id,owner_id,agent_id,conversation_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, t.TaskId, uid, t.AgentId, t.ConversationId)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			result.Task, err = loadTask(ctx, tx, t.TaskId, uid)
-			return err
-		}
-		result.Task = t
-		return appendTask(ctx, tx, t, uid, now)
+		result.Task, err = ensureTask(ctx, tx, uid, t)
+		return err
 	})
 	if err != nil {
 		return nil, kxerr.ToConnect(err)
 	}
 	return connect.NewResponse(&result), nil
+}
+
+func ensureTask(ctx context.Context, tx pgx.Tx, uid int32, t *api.TaskSnapshot) (*api.TaskSnapshot, error) {
+	now, err := taskTime(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if t == nil || t.OwnerId != uid || t.ExpiresAt <= now {
+		return nil, kxerr.ErrGrantDenied
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO agent_tasks(id,owner_id,agent_id,conversation_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, t.TaskId, uid, t.AgentId, t.ConversationId)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return loadTask(ctx, tx, t.TaskId, uid)
+	}
+	return t, appendTask(ctx, tx, t, uid, now)
 }
 
 func readSnapshot(row pgx.Row) (*api.TaskSnapshot, error) {
